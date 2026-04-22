@@ -4,6 +4,7 @@ var FoWPipeline = new Phaser.Class({
 
     initialize:
         function FoWPipeline(game,nbr) {
+            var safeNbr = Math.max(1, nbr); // Prevent GLSL compile error with array size 0
             Phaser.Renderer.WebGL.Pipelines.TextureTintPipeline.call(this, {
                 game: game,
                 renderer: game.renderer,
@@ -11,7 +12,7 @@ var FoWPipeline = new Phaser.Class({
                 `precision mediump float;
                 varying vec2 outTexCoord;
                 uniform sampler2D uMainSampler;
-                uniform float rects[`+nbr+`];
+                uniform float rects[`+safeNbr+`];
                 
                 vec3 makeRect(vec2 st,vec4 coords, vec3 col){
                     vec2 blur = vec2(0.05);
@@ -34,9 +35,11 @@ var FoWPipeline = new Phaser.Class({
                     
                     vec3 color = vec3(0.0);
                     const int nbr = `+nbr+`;
-                    for(int i = 0; i < nbr; i+=4){
-                       vec4 r = vec4(rects[i],rects[i+1],rects[i+2],rects[i+3]);
-                       color += makeRect(st,r,vec3(1.0)); 
+                    if(nbr > 0) {
+                        for(int i = 0; i < nbr; i+=4){
+                           vec4 r = vec4(rects[i],rects[i+1],rects[i+2],rects[i+3]);
+                           color += makeRect(st,r,vec3(1.0)); 
+                        }
                     }
                     
                     vec4 fcolor = texture2D(uMainSampler, outTexCoord);

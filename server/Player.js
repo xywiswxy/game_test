@@ -29,6 +29,7 @@ function Player() {
 
     this.newAOIs = []; //list of AOIs about which the player hasn't checked for updates yet
     this.oldAOIs = [];
+    this.lastAOITransitionAt = 0;
     this.action = null;
     this.inventory = new Inventory(20); //TODO: conf
     this.belt = new Inventory(3); //TODO: conf
@@ -56,7 +57,22 @@ function Player() {
         4: 0 // civic AP
     };
     this.abilities = [];
-    this.baseBldrecipes = GameServer.clientParameters.config.defaultBuildRecipes;
+    this.mission = {
+        submissions: 0,
+        marketPoints: 0,
+        learningXP: 0,
+        onlineHours: 0
+    };
+    var defaultBuildRecipes = (((GameServer.clientParameters || {}).config || {}).defaultBuildRecipes || []);
+    if (!Array.isArray(defaultBuildRecipes) || defaultBuildRecipes.length === 0) {
+        defaultBuildRecipes = [3, 4, 6, 11, 2, 999];
+    }
+    this.baseBldrecipes = defaultBuildRecipes.map(function (id) {
+        return parseInt(id);
+    }).filter(function (id, idx, arr) {
+        return Number.isFinite(id) && arr.indexOf(id) === idx;
+    });
+    if (!this.baseBldrecipes.includes(999)) this.baseBldrecipes.push(999);
     this.bldRecipes = [];
 
     this.cellsWidth = 1;
@@ -108,8 +124,9 @@ Player.prototype.getInstance = function () {
 Player.prototype.updateBldRecipes = function () {
     this.bldRecipes = [];
     this.baseBldrecipes.forEach(function (b) {
-        // console.warn(b, this.countOwnedBuildings(b));
-        if (this.countOwnedBuildings(b) < 1) this.bldRecipes.push(b);
+        // For teachers, allow building multiple Teacher's Desks (999)
+        var allowMultiple = (this.role === 'teacher' && parseInt(b) === 999);
+        if (allowMultiple || this.countOwnedBuildings(b) < 1) this.bldRecipes.push(b);
     }, this);
     if (this.bldRecipes.length === 0) this.bldRecipes = [-1];
     this.setOwnProperty('bldRecipes', this.bldRecipes);
@@ -151,10 +168,11 @@ Player.prototype.isMerchant = function () {
     return this.class === GameServer.classes.merchant;
 };
 
-Player.prototype.setUp = function(id,name,region){
+Player.prototype.setUp = function(id,name,region,role){
     this.id = id;
     this.name = name;
     this.origin = region;
+    this.role = role || 'student';
 };
 
 Player.prototype.setRegion = function() {
@@ -162,7 +180,7 @@ Player.prototype.setRegion = function() {
     var newregion = GameServer.getRegion(this);
     if(newregion != region_){
         this.setOwnProperty('region',newregion);
-        this.addNotif('Entering '+GameServer.regions[this.region].name+' region');
+        this.addNotif('进入区域：'+GameServer.regions[this.region].name);
 
         if(region_) { // region_ will be null when loading players
             if (region_ in GameServer.regions) GameServer.regions[region_].removePlayer(this.id);
@@ -259,11 +277,21 @@ Player.prototype.setUpStats = function () {
     for(var v in starts){
         this.setStat(v, starts[v]);
     }
+    
+    // 恢复战斗与生存基础属性（饱腹从 100% 开始）
+    var defaultHp = parseInt(starts.hpmax);
+    if(!Number.isFinite(defaultHp) || defaultHp <= 0) defaultHp = 300;
+    this.setStat('hpmax', defaultHp);
+    this.setStat('hp', defaultHp);
+    this.setStat('food', 100);
+    this.setStat('Experience_26', 0);
+    this.setStat('Submissions_26', 0);
+    this.setStat('Hours_26', 0);
+
     /*var list = ['hpmax', 'dmg', 'def'];
     list.forEach(function (s) {
         this.setStat(s, v[s]);
     }, this);*/
-    this.maxStat('hp');
 };
 
 Player.prototype.maxStat = function (key) {
@@ -273,7 +301,12 @@ Player.prototype.maxStat = function (key) {
 };
 
 Player.prototype.setStat = function (key, value) {
-    this.getStat(key).setBaseValue(value);
+    var stat = this.getStat(key);
+    if(!stat){
+        console.warn('[DEBUG] Unknown stat key:', key);
+        return;
+    }
+    stat.setBaseValue(value);
     this.refreshStat(key);
 };
 
@@ -293,9 +326,31 @@ Player.prototype.die = function () {
 };
 
 Player.prototype.setLocation = function(x, y){
-    x = x || GameServer.regions[this.origin].x;
-    y = y || GameServer.regions[this.origin].y;
+    var hasX = (x !== undefined && x !== null);
+    var hasY = (y !== undefined && y !== null);
+    
+    // Override starting position for teacher role
+    if (this.role === 'teacher' && (!hasX || !hasY)) {
+        x = 151;
+        y = 323;
+        hasX = true;
+        hasY = true;
+    }
+
+    var region = GameServer.regions[this.origin] || GameServer.regions[0] || {x: 200, y: 200};
+    x = hasX ? x : region.x;
+    y = hasY ? y : region.y;
+    // If configured origin is out of the current world bounds (after map resize), fallback safely.
+    var inWorld = x >= 0 && y >= 0 && x < World.worldWidth && y < World.worldHeight;
+    if(!inWorld) {
+        var fallback = GameServer.regions[0] || {x: 200, y: 200};
+        x = fallback.x;
+        y = fallback.y;
+    }
     var pos = GameServer.findNextFreeCell(x,y);
+    if(!pos){
+        pos = {x: Math.floor(World.worldWidth/2), y: Math.floor(World.worldHeight/2)};
+    }
     x = pos.x;
     y = pos.y;
     this.setProperty('x', x);
@@ -310,7 +365,16 @@ Player.prototype.setLocation = function(x, y){
  * doing so.
  */
 Player.prototype.spawn = function (checkLocation) {
-    if(checkLocation) this.setLocation();
+    // Safety net: always ensure spawn tile is walkable.
+    // This protects against map regeneration changes or stale saved positions.
+    var blocked = GameServer.checkCollision(this.x, this.y);
+    var enclosed = GameServer.checkCollision(this.x + 1, this.y) &&
+        GameServer.checkCollision(this.x - 1, this.y) &&
+        GameServer.checkCollision(this.x, this.y + 1) &&
+        GameServer.checkCollision(this.x, this.y - 1);
+    if (checkLocation || blocked || enclosed) {
+        this.setLocation(this.x, this.y);
+    }
     var battleCell = GameServer.checkForBattle(this.x, this.y);
     if (battleCell) GameServer.expandBattle(battleCell.battle, this);
 };
@@ -777,7 +841,7 @@ Player.prototype.getWorldInformation = function(){
  */
 Player.prototype.initTrim = function () {
     var trimmed = {};
-    var broadcastProperties = ['id', 'name','classxp','classlvl','ap','abilities']; // list of properties relevant for the client
+    var broadcastProperties = ['id', 'name','role','classxp','classlvl','ap','abilities']; // list of properties relevant for the client
     for (var p = 0; p < broadcastProperties.length; p++) {
         trimmed[broadcastProperties[p]] = this[broadcastProperties[p]];
     }
@@ -794,7 +858,7 @@ Player.prototype.initTrim = function () {
  */
 Player.prototype.trim = function () {
     var trimmed = {};
-    var broadcastProperties = ['id', 'path', 'inFight', 'inBuilding', 'chat',
+    var broadcastProperties = ['id', 'name', 'path', 'inFight', 'inBuilding', 'chat',
         'battlezone', 'dead']; // list of properties relevant for the client
     broadcastProperties.forEach(function (field) {
         trimmed[field] = this[field];
@@ -818,26 +882,50 @@ Player.prototype.setOwnProperty = function (property, value) {
     this.updatePacket[property] = value;
 };
 
+Player.prototype.bumpMissionStat = function (key, delta) {
+    if (!this.mission) {
+        this.mission = { submissions: 0, marketPoints: 0, learningXP: 0, onlineHours: 0 };
+    }
+    if (!(key in this.mission)) this.mission[key] = 0;
+    this.mission[key] = Math.max(0, Math.floor((this.mission[key] || 0) + (delta || 0)));
+    this.setOwnProperty('mission', this.mission);
+};
+
 Player.prototype.getDataFromDb = function (data) {
     this.id = data.id;
     this.name = data.name;
+    this.role = data.role || 'student';
+    if (Array.isArray(data.bldRecipes) && data.bldRecipes.length) {
+        var merged = this.baseBldrecipes.concat(data.bldRecipes.map(function (id) {
+            return parseInt(id);
+        }));
+        this.baseBldrecipes = merged.filter(function (id, idx, arr) {
+            return Number.isFinite(id) && arr.indexOf(id) === idx;
+        });
+        if (!this.baseBldrecipes.includes(999)) this.baseBldrecipes.push(999);
+    }
     this.x = Utils.clamp(data.x, 0, World.worldWidth - 1);
     this.y = Utils.clamp(data.y, 0, World.worldHeight - 1);
     this.classxp = data.classxp;
     this.classlvl = data.classlvl;
     this.abilities = data.abilities;
+    this.mission = Object.assign({ submissions: 0, marketPoints: 0, learningXP: 0, onlineHours: 0 }, data.mission || {});
+    this.setOwnProperty('mission', this.mission);
     this.setOwnProperty('inBuilding', data.inBuilding);
 
     this.setUpStats();
     if (!data.stats) data.stats = [];
     data.stats.forEach(function (stat) {
-        var s = this.getStat(stat.stat);
+        var key = stat.stat;
+        if (key === 'Submisions_26') key = 'Submissions_26';
+        if (key === 'hours_26') key = 'Hours_26';
+        var s = this.getStat(key);
         if(s) {
             s.setBaseValue(stat.value);
-            this.refreshStat(stat.stat);
+            this.refreshStat(key);
         }
     }, this);
-    this.setStat('hp', Math.max(this.getStat('hp').getValue(), 10)); // quick fix TODO remove
+    // Keep DB/config hp value; do not force-reset to 99 on login/load.
     this.applyAbilities();
     this.applyVigorModifier();
 
@@ -899,6 +987,7 @@ Player.prototype.setAction = function (action) {
 };
 
 Player.prototype.onAOItransition = function (newAOI, previousAOI) {
+    this.lastAOITransitionAt = Date.now();
     if (!this.visitedAOIs.has(newAOI)) {
         this.visitedAOIs.add(newAOI);
         if (previousAOI) { // if previousAOI: don't grant XP for spawning in fort
@@ -926,11 +1015,28 @@ Player.prototype.enterBuilding = function (id) {
     var building = GameServer.buildings[id];
     var type = building.type;
     var bldname = GameServer.buildingsData[type].name;
-    var phrase = ['Entered', (building.isOwnedBy(this) ? 'my' : building.ownerName + '\'s'), bldname];
+    var ownerName = String(building.ownerName || '').trim();
+    var isPublicOwner = (!ownerName
+        || ownerName === 'John Doe'
+        || ownerName === 'Don Joe'
+        || ownerName === 'Enemy'
+        || ownerName === '敌对势力'
+        || ownerName === '公共设施');
+    var phrase;
+    if (type === 10 && isPublicOwner) {
+        phrase = ['进入', bldname];
+    } else {
+        phrase = ['进入', (building.isOwnedBy(this) ? '我的' : ownerName + ' 的'), bldname];
+    }
     this.addNotif(phrase.join(' ')); //true = silent
-    if (!building.isOwnedBy(this)) {
-        var phrase = [this.name, 'visitted my', bldname];
+    if (!building.isOwnedBy(this) && !isPublicOwner) {
+        var phrase = [this.name, '访问了我的', bldname];
         GameServer.notifyPlayer(building.owner, phrase.join(' '));
+    }
+    // Immediate rest tick on entering shelters so healing feedback is visible right away.
+    var buildingData = GameServer.buildingsData[type];
+    if(buildingData && buildingData.shelter){
+        this.rest(1);
     }
     Prism.logEvent(this, 'building', {building: type, owner: building.ownerName});
     return true;
@@ -992,12 +1098,17 @@ Player.prototype.fastForward = function (nbturns) {
 };
 
 Player.prototype.update = function () {
-    if (GameServer.isTimeToUpdate('foodConsumptionRate')) this.starve(1);
+    if (GameServer.isTimeToUpdate('foodConsumptionRate')) {
+        // 正常饱腹消耗逻辑：每个食物消耗周期都会掉饱腹
+        this.starve(1);
+        // 任务在线时长统计独立累计（不再复用 food）
+        this.bumpMissionStat('onlineHours', 1);
+    }
     if (GameServer.isTimeToUpdate('restRate') && this.inBuilding > -1) this.rest(1);
 };
 
 Player.prototype.starve = function (nb) {
-    console.log('Starving for', nb, 'cycles');
+    // 饱腹衰减：与配置中的 foodConsumption 同步
     this.updateFood(-(nb * GameServer.characterParameters.foodConsumption));
 };
 
@@ -1016,13 +1127,18 @@ Player.prototype.rest = function (nb) {
         console.log('Building doesn\'t offer shelter');
         return;
     }
-    if (!building.isOwnedBy(this)){
+    // Public initial shelters should also allow resting/healing.
+    if (!building.isOwnedBy(this) && !building.initialBuilding){
         console.log('Not the owner');
         return;
     }
     console.log('Resting for', nb, 'cycles');
-    this.updateVigor(nb * buildingData.restVigorAmount, true); // true = ignore food level
-    var changed = this.getStat('hp').increment(nb * buildingData.restHealthAmount);
+    var vigorGain = nb * (Number(buildingData.restVigorAmount) || 0);
+    if(vigorGain > 0 && vigorGain < 1) vigorGain = 1;
+    this.updateVigor(vigorGain, true); // true = ignore food level
+    var hpGain = nb * (Number(buildingData.restHealthAmount) || 0);
+    if(hpGain > 0 && hpGain < 1) hpGain = 1;
+    var changed = this.getStat('hp').increment(hpGain);
     if (changed) this.refreshStat('hp');
 };
 

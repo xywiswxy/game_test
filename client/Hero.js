@@ -54,6 +54,7 @@ let Hero = new Phaser.Class({
         this.ap = data.ap;
         this.abilities = data.abilities || [];
         this.name = data.name;
+        this.role = data.role || 'student';
 
         // this.updateRarity([]);
 
@@ -95,6 +96,7 @@ let Hero = new Phaser.Class({
             'regionsStatus': this.updateRegionsStatus,
             'resetTurn': BattleManager.resetTurn,
             'resourceMarkers': this.updateResourceMarkers,
+            'role': this.updateRole,
             'stats': this.updateStats
         };
 
@@ -102,7 +104,13 @@ let Hero = new Phaser.Class({
 
         for(let field in callbacks){
             if(!callbacks.hasOwnProperty(field)) continue;
-            if(field in data) callbacks[field].call(this,data[field]);
+            if(field in data) {
+                if (callbacks[field]) {
+                    callbacks[field].call(this,data[field]);
+                } else {
+                    console.warn('Callback undefined for field:', field, 'in Hero');
+                }
+            }
         }
 
         this.updateEvents.forEach(function (e) {
@@ -187,7 +195,9 @@ let Hero = new Phaser.Class({
     },
 
     getStatValue: function(stat){
-        return this.getStat(stat).getValue();
+        var s = this.getStat(stat);
+        if (!s || !s.getValue) return 0;
+        return s.getValue();
     },
 
     hasItem: function(item,nb){
@@ -269,6 +279,10 @@ let Hero = new Phaser.Class({
             this.buildRecipes.add(w,1);
         },this);
         this.updateEvents.add('bldrecipes');
+    },
+
+    updateRole: function(role){
+        this.role = role || 'student';
     },
 
     postChunkUpdate: function(){

@@ -26,10 +26,21 @@ JournalPanel.prototype.getNextText = function() {
         t.setDisplayOrigin(0, 0);
         t.setScrollFactor(0);
         t.setDepth(1);
-        t.setWordWrapWidth(this.width-150,false);
+        t.setWordWrapWidth(this.width - 130, true);
         this.texts.push(t);
     }
     return this.texts[this.textsCounter++];
+};
+
+JournalPanel.prototype.wrapJournalText = function(txt){
+    // Fallback wrapping for very long tokens / CJK blocks without spaces.
+    var maxCharsPerLine = 34;
+    if(!txt || txt.length <= maxCharsPerLine) return txt;
+    var out = [];
+    for(var i = 0; i < txt.length; i += maxCharsPerLine){
+        out.push(txt.slice(i, i + maxCharsPerLine));
+    }
+    return out.join('\n');
 };
 
 JournalPanel.prototype.formatTime = function(stamp){
@@ -63,7 +74,7 @@ JournalPanel.prototype.update = function(){
         var event = data[1];
         time_txt.setText('['+this.formatTime(time)+']');
         time_txt.setFill(Utils.colors.gold);
-        event_txt.setText(event);
+        event_txt.setText(this.wrapJournalText(event));
         event_txt.setFill(Utils.colors.white);
         // var y = this.y + 20 + i*20;
         time_txt.x = this.x + 15;

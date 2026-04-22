@@ -4,6 +4,7 @@
 import Panel from './Panel'
 import UI from './UI'
 import WorldMap from './WorldMap'
+import Engine from './Engine'
 
 function MapPanel(x,y,width,height,title,invisible){
     Panel.call(this,x,y,width,height,title,invisible);
@@ -44,6 +45,9 @@ MapPanel.prototype.addButtons = function(){
     this.zoomInBtn = this.addButton(930, 390, 'blue','plus',this.map.zoomIn.bind(this.map));
     this.zoomOutBtn = this.addButton(920, 420, 'blue','minus',this.map.zoomOut.bind(this.map));
     this.help = this.addButton(950, 0, 'blue','help',null,'',UI.textsData['self_map_help']);
+    this.exitBtn = this.addButton(950, 40, 'red', 'close', function(){
+        if(Engine.currentMenu) Engine.currentMenu.hide();
+    }, 'Close Map');
 };
 
 MapPanel.prototype.hideButtons = function(){

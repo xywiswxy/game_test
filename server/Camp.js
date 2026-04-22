@@ -16,16 +16,42 @@ function Camp(id,center,bldData){
 }
 
 Camp.prototype.spawnBuildings = function(){
+    if(!this.bldData || !this.bldData.length) return;
+    var hasNearbyCivBuilding = function(x,y,type){
+        for(var id in GameServer.buildings){
+            if(!GameServer.buildings.hasOwnProperty(id)) continue;
+            var b = GameServer.buildings[id];
+            if(!b || !b.civ) continue;
+            if(parseInt(b.type) !== parseInt(type || 1)) continue;
+            if(Utils.chebyshev({x:b.x,y:b.y},{x:x,y:y}) <= 1) return true;
+        }
+        return false;
+    };
     this.bldData.forEach(function (bld) {
+        if(hasNearbyCivBuilding(bld.x,bld.y,bld.type)) return;
         this.buildings.push(GameServer.buildCivBuilding({
             x: bld.x,
             y: bld.y,
-            type: 1,
+            type: bld.type || 1,
             civ: true,
             campID: this.id,
-            built: true
+            built: true,
+            initialBuilding: !!bld.initialBuilding,
+            initialRole: bld.initialRole || ''
         }));
     }, this);
+
+    // Spawn a small guard squad immediately so camps feel active on first encounter.
+    if(this.people.length === 0){
+        var spawned = 0;
+        for(var i = 0; i < this.buildings.length; i++){
+            var b = this.buildings[i];
+            if(!b || b.initialBuilding) continue;
+            this.spawnCiv(b);
+            spawned++;
+            if(spawned >= 2) break;
+        }
+    }
 
     // loadBuildings() -> addBuilding() -> embed()
     // build() -> finalizeBuilding() -> addBuilding() -> embed()
@@ -59,7 +85,7 @@ Camp.prototype.update = function(){
     if(!GameServer.isTimeToUpdate('camps')) return;
 
     this.buildings.forEach(function(bld){
-        if(bld.isDestroyed()) return;
+        if(bld.isDestroyed() || bld.initialBuilding) return;
         // TODO: variable camp parameter (size)
         if(this.people.length < 5) this.spawnCiv(bld);
         // TODO: add auto-repair
@@ -89,9 +115,14 @@ Camp.prototype.readyToRaid = function(){
 };
 
 Camp.prototype.findTarget = function(){
+    var leash = parseInt((GameServer.civsParameters || {}).maxChaseDistance);
+    if(!Number.isFinite(leash) || leash <= 0) leash = 45;
     for(var playerID in GameServer.players){
         var player = GameServer.players[playerID];
-        if(player.isAvailableForFight() && Utils.euclidean(this.center,player) < 200){ // TODO: conf
+        if(player.isAvailableForFight()
+            && Utils.euclidean(this.center,player) < leash
+            && !GameServer.isInProtectedPublicZone(player.x,player.y)
+        ){
             this.raid(player);
             break;
         }else{

@@ -27,6 +27,16 @@ var Moving = new Phaser.Class({
         this.bubbleOffsetX = 55;
         this.bubbleOffsetY = 75;
         this.bubble = new Bubble(0,0);
+
+        if (Engine.scene && Engine.scene.add) {
+            this.nameLabel = Engine.scene.add.text(0, 0, '', {
+                font: '14px Arial',
+                fill: '#ffffff',
+                stroke: '#000000',
+                strokeThickness: 3
+            });
+            this.nameLabel.setOrigin(0.5, 1);
+        }
     },
 
     update: function(data){
@@ -43,7 +53,13 @@ var Moving = new Phaser.Class({
 
         for(var field in callbacks){
             if(!callbacks.hasOwnProperty(field)) continue;
-            if(field in data) callbacks[field].call(this,data[field]);
+            if(field in data) {
+                if (callbacks[field]) {
+                    callbacks[field].call(this,data[field]);
+                } else {
+                    console.warn('Callback undefined for field:', field, 'in Moving');
+                }
+            }
         }
     },
 
@@ -59,14 +75,20 @@ var Moving = new Phaser.Class({
         this.updatePreviousPosition();
         this.setTilePosition(x,y);
         this.updateDepth();
+        if(this.nameLabel) this.updateNameLabelPosition();
+    },
+
+    preUpdate: function(time, delta){
+        Phaser.GameObjects.Sprite.prototype.preUpdate.call(this, time, delta);
+        if(this.nameLabel && this.visible) this.updateNameLabelPosition();
     },
 
     updatePreviousPosition: function(){
         this.previousPosition = {
-            x : this.x,
-            y : this.y,
-            tx: this.tileX,
-            ty: this.tileY
+            x : this.x || 0,
+            y : this.y || 0,
+            tx: this.tileX || 0,
+            ty: this.tileY || 0
         };
     },
 
@@ -80,6 +102,11 @@ var Moving = new Phaser.Class({
     manageOrientationPin: function(){
         // if(this.isHero) return;
         if(!this.orientationPin) return;
+        // Performance mode: do not render edge pins for animals
+        if(this.entityType === 'animal') {
+            this.orientationPin.hide();
+            return;
+        }
 
         if(this.dead) {
             this.orientationPin.hide();
@@ -123,19 +150,47 @@ var Moving = new Phaser.Class({
         }
 
         this.moving = true;
-        this.movement = Engine.scene.tweens.timeline({
-            tweens: tweens,
-            onUpdate: this.frameByFrameUpdate.bind(this),
-            onComplete: this.endMovement.bind(this)
-        });
+        
+        // Phaser 3.60+ uses scene.tweens.chain instead of timeline
+        if (Engine.scene.tweens.chain) {
+            this.movement = Engine.scene.tweens.chain({
+                tweens: tweens,
+                onUpdate: this.frameByFrameUpdate.bind(this),
+                onComplete: this.endMovement.bind(this)
+            });
+        } else if (Engine.scene.tweens.timeline) {
+            // Fallback for older Phaser versions
+            this.movement = Engine.scene.tweens.timeline({
+                tweens: tweens,
+                onUpdate: this.frameByFrameUpdate.bind(this),
+                onComplete: this.endMovement.bind(this)
+            });
+        }
     },
 
     frameByFrameUpdate: function(){
-        if(this.bubble) this.updateBubblePosition();
+        if(this.bubble && this.x !== undefined && this.y !== undefined) this.updateBubblePosition();
+        if(this.nameLabel && this.x !== undefined && this.y !== undefined) this.updateNameLabelPosition();
     },
 
     updateBubblePosition: function(){
-        this.bubble.updatePosition(this.x-this.bubbleOffsetX,this.y-this.bubbleOffsetY,this.depth);
+        var extraY = 0;
+        if (this.nameLabel && this.nameLabel.visible) {
+            // Keep speech bubble above the name label to avoid overlap.
+            extraY = (this.nameLabel.height || 14) + 8;
+        }
+        this.bubble.updatePosition(this.x - this.bubbleOffsetX, this.y - this.bubbleOffsetY - extraY, this.depth);
+    },
+
+    updateNameLabelPosition: function(){
+        var originX = (this.originX === undefined ? 0.5 : this.originX);
+        var width = this.displayWidth || this.width || 0;
+        var height = this.displayHeight || this.height || 0;
+        var anchorX = this.x + width * (0.5 - originX);
+        var labelGap = (this.nameLabel && this.nameLabel.height ? this.nameLabel.height : 14) * 1.5;
+        var anchorY = this.y - height + labelGap;
+        this.nameLabel.setPosition(anchorX, anchorY);
+        this.nameLabel.setDepth((this.y / Engine.tileHeight) + 30);
     },
 
     computeOrientation: function(fromX,fromY,toX,toY){
@@ -178,6 +233,8 @@ var Moving = new Phaser.Class({
 
     tileByTilePostUpdate: function(){
         if(!this.scene) return; // quick fix before the bug gets fixed in Phaser
+        
+        if (this.x === undefined || this.y === undefined) return;
 
         var tx = Math.floor(this.x/Engine.tileWidth);
         var ty = Math.floor(this.y/Engine.tileHeight);
@@ -210,6 +267,7 @@ var Moving = new Phaser.Class({
 
     teleport: function(x,y){
         this.setPosition(x,y);
+        if(this.nameLabel) this.updateNameLabelPosition();
         if(this.isHero) Engine.miniMap.follow();
     },
 

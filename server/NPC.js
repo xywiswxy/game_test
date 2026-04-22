@@ -240,6 +240,21 @@ NPC.prototype.isAvailableForTracking = function(){
 
 NPC.prototype.updateTracking = function(){
     if(this.moving || this.isInFight() || this.isDead()) return;
+    var isHostileNPC = !!(this.isCiv || this.isAnimal);
+    if(isHostileNPC && this.trackedTarget){
+        if(GameServer.isInProtectedPublicZone(this.trackedTarget.x,this.trackedTarget.y)){
+            this.trackedTarget = null;
+            this.setIdle();
+            return;
+        }
+        if(this.isCiv && this.camp){
+            var leash = parseInt((GameServer.civsParameters || {}).maxChaseDistance);
+            if(!Number.isFinite(leash) || leash <= 0) leash = 45;
+            if(Utils.euclidean(this, this.camp.center) > leash || Utils.euclidean(this.trackedTarget, this.camp.center) > leash){
+                this.trackedTarget = this.camp.center;
+            }
+        }
+    }
 
     if(this.x == this.trackedTarget.x && this.y == this.trackedTarget.y){
         console.log(this.getShortID(),'reached target');

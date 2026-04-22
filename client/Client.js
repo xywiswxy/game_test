@@ -14,6 +14,87 @@ var Client = {
 
 Client.socket = io.connect();
 
+// Login handlers
+Client.socket.on('login-success', function(data) {
+    console.log('Login success:', data);
+    var loginOverlay = document.getElementById('login-overlay');
+    if (loginOverlay) loginOverlay.style.display = 'none';
+    Client.authenticated = true;
+    Client.userData = data;
+    if (data.nickname) UI.characterName = data.nickname;
+    
+    // 如果存在游戏内登录面板，则隐藏它并继续启动流程
+    if (UI.loginPanel && UI.loginPanel.displayed) {
+        UI.loginPanel.hide();
+        UI.launchGameMode();
+    }
+    
+    Client.getBootParameters();
+});
+
+Client.socket.on('login-error', function(error) {
+    console.error('Login error:', error);
+    if (UI.loginPanel && UI.loginPanel.displayed) {
+        UI.loginPanel.displayError(error);
+    } else {
+        const errorMsg = document.getElementById('login-error-msg');
+        if (errorMsg) {
+            errorMsg.textContent = error;
+            errorMsg.style.display = 'block';
+        }
+    }
+});
+
+Client.socket.on('login-required', function() {
+    console.warn('Login required');
+});
+
+Client.socket.on('rename-result', function(data) {
+    if(!data) return;
+    if(data.success){
+        if(!Client.userData) Client.userData = {};
+        Client.userData.nickname = data.nickname;
+        Client.userData.renameCount = data.renameCount || 0;
+        if(Engine && Engine.player && data.nickname){
+            Engine.player.name = data.nickname;
+            if(Engine.player.nameLabel){
+                Engine.player.nameLabel.setText(Engine.player.getDisplayName());
+                Engine.player.updateNameLabelPosition();
+            }
+        }
+    }
+    if(Engine && Engine.onRenameResult) Engine.onRenameResult(data);
+});
+
+Client.socket.on('force-logout', function(data) {
+    console.warn('force-logout:', data);
+    localStorage.removeItem(Client.storageIDKey);
+    localStorage.removeItem('idStamp');
+    Client.authenticated = false;
+    window.alert((data && data.reason) ? data.reason : '你的账号已在其他地方登录');
+});
+
+Client.socket.on('logout-ok', function() {
+    location.reload();
+});
+
+Client.login = function(username, password) {
+    Client.socket.emit('login', { username, password });
+};
+
+Client.logout = function() {
+    console.log('Logging out...');
+    if (Client.socket) {
+        Client.socket.emit('logout');
+    }
+    // fallback: if server ack is delayed, still refresh
+    setTimeout(function(){
+        location.reload();
+    }, 600);
+};
+
+// 教师账号管理入口已并入 Phaser 内文件中心（任务菜单）。
+
 Client.emptyQueue = function(){ // Process the events that have been queued during initialization
     for(var e = 0; e < Client.eventsQueue.length; e++){
         Client.socket.onevent.call(Client.socket,Client.eventsQueue[e]);
@@ -29,10 +110,20 @@ Client.requestData = function(){ // request the data to be used for initWorld()
     // whereas socket.onevent can be modified for our purpose!
     var onevent = Client.socket.onevent;
     Client.socket.onevent = function (packet) {
-        if(!Engine.playerIsInitialized && packet.data[0] != Client.initEventName && packet.data[0] != 'dbError'){
-            console.warn('queueing ',packet.data[0]);
+        var eventName = packet && packet.data ? packet.data[0] : null;
+        var shouldQueue = !Engine.playerIsInitialized
+            && eventName !== Client.initEventName
+            && eventName !== 'dbError'
+            && eventName !== 'serv-error'
+            && eventName !== 'wait'
+            && eventName !== 'login-required';
+        if(shouldQueue){
+            console.warn('queueing ',eventName);
             Client.eventsQueue.push(packet);
         }else{
+            if (eventName === 'dbError' || eventName === 'serv-error') {
+                console.error('[DEBUG] Received server error event:', eventName);
+            }
             onevent.call(this, packet);    // original call
         }
     };
@@ -52,8 +143,8 @@ Client.getInitRequest = function(){ // Returns the data object to send to reques
             new:true,
             tutorial: false,
             selectedClass: UI.selectedClass,
-            selectedRegion: UI.selectedSettlement,
-            characterName: UI.characterName,
+            selectedRegion: UI.selectedSettlement !== undefined ? UI.selectedSettlement : 0,
+            characterName: UI.characterName || (Client.userData ? Client.userData.username : null),
             log: Client.getLogFlag()
         };
     }
@@ -104,7 +195,7 @@ Client.socket.on(Client.initEventName,function(data){ // This event triggers whe
     //if(data instanceof ArrayBuffer) data = Decoder.decode(data,CoDec.initializationSchema); // if in binary format, decode first
     // Client.socket.emit('ponq',data.stamp); // send back a pong stamp to compute latency
     Client.serverTimeDelta = data.refTime - Date.now();
-    Engine.initWorld(data.player);
+    Engine.initWorld(data);
     //Game.updateNbConnected(data.nbconnected);
     console.log(Client.serverTimeDelta,'time delta');
 });
@@ -115,12 +206,20 @@ Client.socket.on('wait',function(){
     setTimeout(Client.requestData, 500); // Just try again in 500ms
 });
 
+Client.socket.on('serv-error',function(){
+    console.error('Server rejected init-world request. Missing required player data.');
+});
+
 Client.socket.on('region-data',function(data){
     UI.displayRegions(data);
 });
 
 Client.socket.on('camps-data',function(data){
     UI.displayCamps(data);
+});
+
+Client.socket.on('knowledge-popup',function(data){
+    Engine.showKnowledgePopup(data);
 });
 
 Client.socket.on('boot-params',function(data){
@@ -263,6 +362,10 @@ Client.sendMapData = function(id,data){
 
 Client.sendScreenshot = function(image,browser){
     Client.socket.emit('screenshot',{img:image,browser:browser});
+};
+
+Client.renameCharacter = function(name){
+    Client.socket.emit('rename-character',{name:name});
 };
 
 export default Client;

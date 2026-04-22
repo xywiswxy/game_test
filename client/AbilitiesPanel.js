@@ -57,7 +57,7 @@ AbilitiesPanel.prototype.refreshPagination = function(){
 
 AbilitiesPanel.prototype.updateContent = function(classID){
     if(classID >= 0) this.classID = classID;
-    this.capsules['title'].setText(UI.classesData[this.classID].name+' abilities');
+    this.capsules['title'].setText(UI.classesData[this.classID].name+'能力');
     this.hideContent();
     var NB_PER_PAGE = 6;
     
@@ -90,7 +90,7 @@ AbilitiesPanel.prototype.updateContent = function(classID){
         }
     }, this);
 
-    this.AP.setText('AP: '+Engine.player.ap[this.classID]).setVisible(true);
+    this.AP.setText('技能点: '+Engine.player.ap[this.classID]).setVisible(true);
 };
 
 AbilitiesPanel.prototype.hideContent = function(){
@@ -169,7 +169,7 @@ AbilitySlot.prototype.setUp = function(aid){
     this.name.setText(text);
     this.aid = aid;
     if(Engine.player.hasAbility(aid)){
-        this.count.setText('Owned');
+        this.count.setText('已拥有');
         this.count.setFill(Utils.colors.gold);
     }else {
         this.count.setText(data.cost + ' AP');
@@ -200,10 +200,10 @@ PurchaseAbilityPanel.prototype = Object.create(Panel.prototype);
 PurchaseAbilityPanel.prototype.constructor = PurchaseAbilityPanel;
 
 PurchaseAbilityPanel.prototype.addInterface = function(){
-    this.addButton(this.width-16,-8,'red','close',this.hide.bind(this),'Close');
+    this.addButton(this.width-16,-8,'red','close',this.hide.bind(this),'关闭');
     this.text = this.addText(10,10,'');
 
-    this.button = new BigButton(this.x+60,this.y+this.height-25,'Confirm',function(){
+    this.button = new BigButton(this.x+60,this.y+this.height-25,'确认',function(){
         Client.sendAbility(this.aid);
         this.hide();
         Engine.currentMenu.panels['abilities'].hide();
@@ -213,7 +213,7 @@ PurchaseAbilityPanel.prototype.addInterface = function(){
 PurchaseAbilityPanel.prototype.display = function(aid){
     Panel.prototype.display.call(this);
     this.aid = aid;
-    this.text.setText('Purchase '+abilitiesData[aid].name+'?');
+    this.text.setText('购买“'+abilitiesData[aid].name+'”？');
     this.button.display();
     if(abilitiesData[aid].cost > Engine.player.ap[abilitiesData[aid].class]){
         this.button.disable();

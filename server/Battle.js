@@ -30,6 +30,8 @@ function Battle() {
     this.pathFinder = new Pathfinder(this.cells, 99, false, false, true);
 
     this.ended = false;
+    this.startedAt = Date.now();
+    this.forceEndReason = '';
     this.reset();
 }
 
@@ -69,6 +71,13 @@ Battle.prototype.start = function () {
 };
 
 Battle.prototype.update = function () {
+    var maxDurationMs = parseInt(GameServer.battleParameters.maxDurationMs);
+    if (!Number.isFinite(maxDurationMs) || maxDurationMs <= 0) maxDurationMs = 45000;
+    if (Date.now() - this.startedAt > maxDurationMs) {
+        this.forceEndReason = '战斗超时，已自动结束';
+        this.end();
+        return;
+    }
     this.countdown -= TICK_RATE;
     if (this.countdown <= this.endTime) {
         this.endOfTurn();
@@ -125,7 +134,8 @@ Battle.prototype.hasFighter = function(f){
 
 Battle.prototype.addFighter = function (f) {
     //console.warn('Adding fighter ',f.getShortID());
-    if(this.hasFighter(f)) return;
+    if(this.hasFighter(f)) return true;
+    if(this.fighters.length >= GameServer.getMaxBattleFighters()) return false;
     this.fighters.push(f);
     this.updateTimeline();
     //if(f.isMovingEntity) this.checkConflict(f);
@@ -135,6 +145,7 @@ Battle.prototype.addFighter = function (f) {
     if (f.isMovingEntity) f.stopWalk();
     f.battle = this;
     if (f.isPlayer) f.notifyFight(true);
+    return true;
 };
 
 Battle.prototype.updateTimeline = function () {
@@ -216,6 +227,12 @@ Battle.prototype.newTurn = function () {
     console.log('[B' + this.id + '] New turn');
 
     var activeFighter = this.getActiveFighter();
+    // Safety net: if a fighter is somehow outside of battle cells, battle can deadlock forever.
+    if (activeFighter && !this.isPosition(activeFighter.x, activeFighter.y)) {
+        this.forceEndReason = '战斗区域异常，已自动脱离';
+        this.end();
+        return;
+    }
     this.fighters.forEach(this.updateTimeline, this);
 
     console.log(activeFighter.getShortID() + '\'s turn');
@@ -265,6 +282,11 @@ Battle.prototype.isTurnOf = function (f) {
 
 Battle.prototype.processAction = function (f, data) {
     if (!this.isTurnOf(f) || this.actionTaken) return;
+    if(!this.isFighterInsideBattleArea(f)){
+        this.forceEndReason = '战斗区域异常，已自动脱离';
+        this.end();
+        return;
+    }
     var result; // small object with result and delay fields, to indicat success and time to wait (for animations etc.)
     switch (data.action) {
         case 'attack':
@@ -298,6 +320,20 @@ Battle.prototype.processMove = function (f) {
 
 Battle.prototype.isPosition = function (x, y) {
     return this.cells.has(x, y);
+};
+
+Battle.prototype.isFighterInsideBattleArea = function(f){
+    if(!f) return false;
+    var fx = Math.floor(f.x);
+    var fy = Math.floor(f.y);
+    var w = Math.max(1, parseInt(f.cellsWidth) || 1);
+    var h = Math.max(1, parseInt(f.cellsHeight) || 1);
+    for(var dx = 0; dx < w; dx++){
+        for(var dy = 0; dy < h; dy++){
+            if(this.isPosition(fx + dx, fy + dy)) return true;
+        }
+    }
+    return false;
 };
 
 Battle.prototype.computeDamage = function (type, a, b) {
@@ -443,6 +479,11 @@ Battle.prototype.processAttack = function (attacker, target) {
     var damage = 0;
     var killed = false;
     if (!target || target.isDead()) return false;
+    if(!this.isFighterInsideBattleArea(attacker) || !this.isFighterInsideBattleArea(target)){
+        this.forceEndReason = '战斗区域异常，已自动脱离';
+        this.end();
+        return false;
+    }
     if (Utils.nextTo(attacker, target)) {
         delay = GameServer.battleParameters.meleeAtkDelay;
         attacker.setProperty('melee_atk', {x: target.x, y: target.y}); // for the attack animation of attacker
@@ -459,6 +500,10 @@ Battle.prototype.processAttack = function (attacker, target) {
         }); // for the flash and hp display
     } else {
         if (!attacker.canRange()) return false;
+        var maxRangedDistance = parseInt(GameServer.battleParameters.maxRangedDistance);
+        if(!Number.isFinite(maxRangedDistance) || maxRangedDistance <= 0) maxRangedDistance = 8;
+        var rangedDist = Utils.boxesDistance(attacker.getRect(), target.getRect());
+        if(rangedDist > maxRangedDistance) return false;
         // var fireDelay = GameServer.battleParameters.rangedAtkDelay;
         var fireDelay = this.computeRangeDelay(attacker); // duration of character firing animation
         var tof = this.computeTOF(attacker, target);
@@ -529,6 +574,11 @@ Battle.prototype.end = function () {
     if(this.ended) return;
     this.ended = true;
     clearInterval(this.loop);
+    if (this.forceEndReason) {
+        this.fighters.forEach(function (f) {
+            if (f.isPlayer) f.addNotif(this.forceEndReason);
+        }, this);
+    }
     this.fighters.forEach(function (f) {
         f.endFight(true); // true for alive
         if (f.isPlayer) f.notifyFight(false);

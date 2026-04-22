@@ -36,10 +36,15 @@ function Building(data){
 
     this.x = Utils.clamp(data.x,0,World.worldWidth-1);
     this.y = Utils.clamp(data.y,0,World.worldHeight-1);
-    // console.warn('XY',data.x,data.y,this.x,this.y);
 
     this.type = data.type;
     if(this.type === undefined) console.warn('Undefined building type');
+
+    this.initialBuilding = !!data.initialBuilding || [10,11,999].includes(parseInt(this.type));
+    if(this.initialBuilding) {
+        data.civ = false; // They are public/friendly buildings, not hostile civs!
+        data.built = true; // Auto-build initial structures
+    }
 
     var buildingData = GameServer.buildingsData[this.type];
     this.aggro = buildingData.aggro;
@@ -51,7 +56,20 @@ function Building(data){
     this.shootFrom = buildingData.shootFrom;
 
     this.owner = data.owner; // owner ID
-    this.ownerName = data.ownerName || 'John Doe';
+    var rawOwnerName = data.ownerName;
+    var legacyUnknownNames = ['John Doe', 'Don Joe', 'Unknown', '未知'];
+    var hasOwnerName = !!(rawOwnerName && String(rawOwnerName).trim().length > 0);
+    if(!hasOwnerName || legacyUnknownNames.includes(rawOwnerName)){
+        if(data.civ){
+            this.ownerName = '敌对势力';
+        }else if(this.initialBuilding){
+            this.ownerName = '公共设施';
+        }else{
+            this.ownerName = '未知旅人';
+        }
+    }else{
+        this.ownerName = rawOwnerName;
+    }
     this.skipBattleTurn = !buildingData.canFight;
     this.name = buildingData.name;
     this.inventory = new Inventory(GameServer.buildingParameters.inventorySize);
@@ -76,9 +94,12 @@ function Building(data){
     this.setGold(data.gold || 0);
     this.built = !!data.built;
     this.civ = data.civ;
+    // this.initialBuilding is already assigned above.
+    this.initialRole = data.initialRole || '';
+    this.guardOf = data.guardOf || null;
     if(this.civ) this.campID = data.campID;
     if(this.civ) this.battleTeam = 'Civ';
-    this.entityCategory = (this.civ ? 'CivBuilding' : 'PlayerBuilding');
+    this.entityCategory = (this.civ ? 'CivBuilding' : (this.initialBuilding ? 'PublicBuilding' : 'PlayerBuilding'));
 
     this.progress = data.progress || 0;
 
@@ -116,6 +137,21 @@ function Building(data){
         'Civ': true,
         'PlayerBuilding': false
     };
+    // Initial buildings (including auto-placed guard towers) are friendly to players.
+    if (this.initialBuilding) {
+        this.battleTeam = 'Player';
+        this.aggro = false;
+        this.aggroMatrix['Player'] = false;
+        this.aggroMatrix['Animal'] = false;
+        this.aggroMatrix['Civ'] = false;
+        this.aggroMatrix['PlayerBuilding'] = false;
+        // Public guard towers should actively defend public safe zones.
+        if(this.initialRole === 'initial_guard_tower'){
+            this.aggro = true;
+            this.aggroMatrix['Civ'] = true;
+            this.aggroMatrix['Animal'] = true;
+        }
+    }
 }
 
 Building.prototype = Object.create(FightingEntity.prototype);
@@ -294,6 +330,7 @@ Building.prototype.isWorkshop = function(){
 };
 
 Building.prototype.applyDamage = function(dmg){
+    if([10,11,999].includes(parseInt(this.type))) return;
     FightingEntity.prototype.applyDamage.call(this,dmg);
     this.refreshStats();
 };
@@ -438,7 +475,7 @@ Building.prototype.listingTrim = function(){
 // Returns an object containing only the fields relevant to display on map
 Building.prototype.mapTrim = function(){
     var trimmed = {};
-    var broadcastProperties = ['type','owner','ownerName','civ'];
+    var broadcastProperties = ['type','owner','ownerName','civ','initialBuilding','initialRole'];
     for(var p = 0; p < broadcastProperties.length; p++){
         trimmed[broadcastProperties[p]] = this[broadcastProperties[p]];
     }

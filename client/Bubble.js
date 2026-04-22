@@ -47,7 +47,7 @@ Bubble.prototype.makeBubble = function(sx,sy){
     if(!this.isNotificiation) this.container.push(scene.add.sprite(x,y,'tail'));
     var textx = startx + 5;
     var texty = starty + 5;
-    this.text = scene.add.text(textx, texty, "Hello world I'm new in Westward",
+    this.text = scene.add.text(textx, texty, "Hello world I'm new in UESTCLAND",
         { font: '12px belwe', fill: '#ffffff', stroke: '#000000', strokeThickness: 3,
             align: 'center',
             wordWrap: {width: w, useAdvancedWrap: true}
@@ -72,8 +72,9 @@ Bubble.prototype.updatePosition = function(nx,ny,depth){
     var dx = nx - this.x;
     var dy = ny - this.y;
     this.shift(dx,dy);
+    var d = (this.isNotificiation ? depth : depth + 40);
     this.container.forEach(function(c){
-        c.setDepth(depth);
+        c.setDepth(d);
     })
 };
 

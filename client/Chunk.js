@@ -25,10 +25,12 @@ function Chunk(data, tilesetData, scene){
 }
 
 Chunk.prototype.draw = function(){
+    console.log('[DEBUG] Chunk.draw: drawing chunk', this.id, 'at', this.x, ',', this.y);
     this.wood.forEach(function(w){
         this.addResource(this.x+w[0],this.y+w[1]);
     },this);
     // Ground
+    var groundCount = 0;
     for(var x_ = 0; x_ < World.chunkWidth; x_++){
         for(var y_ = 0; y_ < World.chunkHeight; y_++) {
             var tx = this.x + x_;
@@ -38,10 +40,14 @@ Chunk.prototype.draw = function(){
                 var gs = this.tilesetData.config.grassSize;
                 var t = (tx % gs) + (ty % gs) * gs;
                 this.drawTile(tx,ty,this.tilesetData.config.grassPrefix+'_'+t);
+                groundCount++;
             }
         }
     }
+    console.log('[DEBUG] Chunk.draw: drew', groundCount, 'ground tiles for chunk', this.id);
+
     // Layers
+    var layerCount = 0;
     this.layers.forEach(function(layer){
         layer.forEach(function(data){
             var tile = data[2];
@@ -51,17 +57,21 @@ Chunk.prototype.draw = function(){
             var name = this.tilesetData.shorthands[tile];
             if(!(tile in this.tilesetData.shorthands)) return;
             this.drawTile(x, y, name);
+            layerCount++;
         },this);
     },this);
-    if(this.tiles.length > 700) console.warn(this.tiles.length); // TODO: remove eventually
+    console.log('[DEBUG] Chunk.draw: drew', layerCount, 'layer tiles for chunk', this.id);
 
     // Decor
+    var decorCount = 0;
     this.decor.forEach(function (data) {
         var x = this.x + parseInt(data[0]);
         var y = this.y + parseInt(data[1]);
         this.addImage(x, y, data[2]);
         if(data[2][0] == 't') this.addOverlay(x,y);
+        decorCount++;
     }, this);
+    console.log('[DEBUG] Chunk.draw: added', decorCount, 'decorations for chunk', this.id);
 
     this.displayed = true;
 };
@@ -77,16 +87,37 @@ Chunk.prototype.hasWater = function(x,y){
 };
 
 Chunk.prototype.drawTile = function(x,y,tile){
-    /*if(BLIT){ // TODO: remove?
-        Editor.ground.create(x * World.tileWidth, y * World.tileHeight, tile);
-        return;
-    }*/
-    var sprite = this.scene.add.image(x*World.tileWidth,y*World.tileHeight,'tileset',tile);
-    sprite.setDisplayOrigin(0,0);
-    sprite.tileID = tile;
-    this.tiles.push(sprite);
-    if(this.getAtlasData(tile,'collides',true)) this.addCollision(x,y);
-    this.postDrawTile(x,y,tile,sprite);
+    try {
+        var sprite = this.scene.add.image(x*World.tileWidth,y*World.tileHeight,'tileset',tile);
+        if (!sprite) {
+            console.error('[DEBUG] Chunk.drawTile: failed to create image for tile', tile, 'at', x, ',', y);
+            return;
+        }
+        sprite.setDisplayOrigin(0,0);
+        sprite.tileID = tile;
+        sprite.tileX = x;
+        sprite.tileY = y;
+        this.tiles.push(sprite);
+        if(this.getAtlasData(tile,'collides',true)) this.addCollision(x,y);
+        this.postDrawTile(x,y,tile,sprite);
+    } catch (e) {
+        console.error('[DEBUG] Chunk.drawTile: error drawing tile', tile, e);
+    }
+    if (typeof Editor !== 'undefined') {
+        sprite.off('pointerdown');
+        sprite.on('pointerdown', function(pointer) {
+            if (pointer.event && pointer.event.target.tagName !== 'CANVAS') return;
+            if (Editor.selectedTile) {
+                if (Editor.selectedTile === 'eraser') {
+                    window.delete(x, y);
+                } else {
+                    window.add(x, y, Editor.selectedTile);
+                }
+            } else {
+                Editor.centerCamera(x, y);
+            }
+        }.bind(this));
+    }
 };
 
 Chunk.prototype.getAtlasData = function(image,data,longname){
@@ -102,18 +133,27 @@ Chunk.prototype.getAtlasData = function(image,data,longname){
 };
 
 Chunk.prototype.drawImage = function(x,y,image,depth,crop){
+    var origX = x;
+    var origY = y;
     var offset = this.getAtlasData(image,'offset');
     if(offset){
         x += offset.x;
         y += offset.y;
     }
     var img = this.scene.add.image(x*World.tileWidth,y*World.tileHeight,'tileset',this.tilesetData.shorthands[image]);
+    img.tileX = origX;
+    img.tileY = origY;
     if(crop) img.setCrop(crop);
     var depthOffset = this.getAtlasData(image,'depthOffset') || 0;
     depth = depth || y;
     img.setDepth(depth+depthOffset);
     var anchor = this.getAtlasData(image,'anchor');
-    img.setOrigin(anchor.x,anchor.y);
+    if (anchor) {
+        img.setOrigin(anchor.x,anchor.y);
+    } else {
+        img.setOrigin(0, 0); // 默认左上角
+    }
+    
     this.images.push(img);
     this.postDrawImage(x,y,image,img);
     return img;

@@ -5,6 +5,7 @@ import BattleManager from './BattleManager'
 import Engine from './Engine'
 import Moving from './Moving'
 import OrientationPin from './OrientationPin'
+import CustomSprite from './CustomSprite'
 
 var Player = new Phaser.Class({
 
@@ -47,10 +48,31 @@ var Player = new Phaser.Class({
         this.setVisible(true);
         // this.setInteractive();
 
-        this.name = 'Player ' + this.id;
-        this.setPosition(data.x, data.y);
+        this.name = data.name || 'Player ' + this.id;
+        if(this.nameLabel) {
+            this.nameLabel.setText(this.getDisplayName());
+            this.nameLabel.setVisible(true);
+        }
+        this.setTilePosition(data.x, data.y, true);
         this.updateBubblePosition();
+        if(this.updateNameLabelPosition) this.updateNameLabelPosition();
         this.manageOrientationPin();
+    },
+
+    getDisplayName: function(){
+        var raw = (this.name || '').trim();
+        if(!raw) raw = 'Player ' + this.id;
+        var maxLen = 10;
+        if(raw.length > maxLen) return raw.substring(0, maxLen) + '…';
+        return raw;
+    },
+
+    processName: function(name){
+        this.name = name || this.name;
+        if(this.nameLabel){
+            this.nameLabel.setText(this.getDisplayName());
+            this.updateNameLabelPosition();
+        }
     },
 
     update: function (data) {
@@ -61,12 +83,19 @@ var Player = new Phaser.Class({
         var callbacks = {
             'dead': this.processDeath,
             'inBuilding': this.processBuilding,
+            'name': this.processName,
             'path': this.processPath
         };
 
         for (var field in callbacks) {
             if (!callbacks.hasOwnProperty(field)) continue;
-            if (field in data) callbacks[field].call(this, data[field]);
+            if (field in data) {
+                if (callbacks[field]) {
+                    callbacks[field].call(this, data[field]);
+                } else {
+                    console.warn('Callback undefined for field:', field, 'in Player');
+                }
+            }
         }
 
         this.firstUpdate = false;

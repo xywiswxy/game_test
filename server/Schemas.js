@@ -19,6 +19,9 @@ let Schemas = {
         built: Boolean,
         civ: Boolean,
         campID: Number,
+        initialBuilding: Boolean,
+        initialRole: String,
+        guardOf: Number,
         stats: {type: mongoose.Schema.Types.Mixed, set:function(stats){
                 return stats.toList();
         }}
@@ -39,6 +42,7 @@ let Schemas = {
     playerSchema : mongoose.Schema({
         id: {type: Number, min: 0, required: true},
         name: {type: String, required: true},
+        role: {type: String, default: 'student'},
         x: {type: Number, min: 0, required: true},
         y: {type: Number, min: 0, required: true},
         inBuilding: {type: Number, min:-1, default: -1},
@@ -61,6 +65,7 @@ let Schemas = {
         stats: {type: mongoose.Schema.Types.Mixed, set:function(stats){
                 return stats.toList();
             }},
+        mission: {type: mongoose.Schema.Types.Mixed, default: {}},
         history: {type: []}
     }),
 

@@ -84,6 +84,15 @@ GameServer.updateStatus = function(){
     }
 };
 
+GameServer.isWithinWorldBounds = function(x, y){
+    return Number.isFinite(x)
+        && Number.isFinite(y)
+        && x >= 0
+        && y >= 0
+        && x < World.worldWidth
+        && y < World.worldHeight;
+};
+
 /**
  * Creates Mongoose models based on schemas
  */
@@ -147,6 +156,8 @@ GameServer.readMap = function(mapsPath,test,cb){
     var dataAssets = pathmodule.join('assets','data');
     GameServer.textData = JSON.parse(fs.readFileSync(pathmodule.join(dataAssets,'texts.json')).toString()); // './assets/data/texts.json'
     GameServer.itemsData = JSON.parse(fs.readFileSync(pathmodule.join(dataAssets,'items.json')).toString()); // './assets/data/items.json'
+    GameServer.knowledgeData = JSON.parse(fs.readFileSync(pathmodule.join(dataAssets,'knowledge.json')).toString());
+    console.log('Knowledge base loaded:', GameServer.knowledgeData.length, 'entries');
     GameServer.missionsData = JSON.parse(fs.readFileSync(pathmodule.join(dataAssets,'missions.json')).toString()); 
     GameServer.animalsData = JSON.parse(fs.readFileSync(pathmodule.join(dataAssets,'animals.json')).toString()); // './assets/data/animals.json'
     GameServer.civsData = JSON.parse(fs.readFileSync(pathmodule.join(dataAssets,'civs.json')).toString()); // './assets/data/civs.json'
@@ -175,7 +186,10 @@ GameServer.readMap = function(mapsPath,test,cb){
 
     GameServer.collisions = new SpaceMap();
     // GameServer.collisions.fromList(JSON.parse(fs.readFileSync(pathmodule.join(mapsPath,'collisions.json')).toString()),true); // true = compact
-    GameServer.collisions.fromList(collisions,true); // true = compact
+    var boundedCollisions = collisions.filter(function(c){
+        return Array.isArray(c) && GameServer.isWithinWorldBounds(c[0], c[1]);
+    });
+    GameServer.collisions.fromList(boundedCollisions,true); // true = compact
     GameServer.pathFinder = new Pathfinder(GameServer.collisions,GameServer.PFParameters.maxPathLength);
 
     GameServer.fogOfWar = {};
@@ -299,7 +313,7 @@ GameServer.getBootParams = function(socket,data){
         pkg.nbc = GameServer.server.getNbConnected();
 
         if(!ObjectId.isValid(playerID)){
-            console.warn('Invalid player ID');
+            console.warn('Invalid player ID:', playerID);
             pkg.newPlayer = true;
             socket.emit('boot-params',pkg);
             return;
@@ -392,6 +406,12 @@ GameServer.parseEquipmentDb = function(data){
  * @returns {Object} The created Building object
  */
 GameServer.addBuilding = function(data){
+    // Campus migration: pin "中央大厅" (type 10) to the requested coordinate.
+    // This applies to both DB-loaded buildings and camp-spawned definitions.
+    if(data && parseInt(data.type) === 10){
+        data.x = 151;
+        data.y = 323;
+    }
     var building = new Building(data);
     building.mongoID = data._id;
     building.embed();
@@ -413,6 +433,14 @@ GameServer.loadBuildings = function(){
         buildings.forEach(GameServer.addBuilding);
 
         if(GameServer.needToSpawnCamps) GameServer.spawnCamps();
+        GameServer.ensureInitialDefenseBuildings();
+        GameServer.ensureInitialLumberCamps(5);
+        
+        // Compute these ONCE after all bulk buildings are created
+        GameServer.setFlag('buildingsMarkers');
+        GameServer.updateSZActivity();
+
+        GameServer.seedGlobalTeachingBuildings();
 
         // GameServer.updateRegions(); // Not called because downstream of the init sequence, setupSpawnZones calles it
         GameServer.computeFrontier(false);
@@ -460,6 +488,150 @@ GameServer.spawnCamps = function(){
     }
 };
 
+// Seed stock only for designated initial global buildings.
+GameServer.seedGlobalTeachingBuildings = function(){
+    var workshopItems = [3,7,8,9,14,18,22,24,25,26,43,6];
+    var shopItems = [1,3,7,8,9,14,18,22,24,25,26,43];
+
+    var seedOne = function(building, itemList, targetQty){
+        itemList.forEach(function(itemID){
+            var cur = building.getItemNb(itemID);
+            if(cur < targetQty) building.giveItem(itemID, targetQty - cur, true);
+        });
+        // keep inventory update in sync even if nothing changed
+        building.setProperty('items', building.inventory.toList());
+    };
+
+    for(var id in GameServer.buildings){
+        if(!GameServer.buildings.hasOwnProperty(id)) continue;
+        var b = GameServer.buildings[id];
+        if(!b || b.civ !== true || !b.initialBuilding) continue;
+
+        if(b.initialRole === 'initial_workshop_global' && b.type === 3){
+            seedOne(b, workshopItems, 180);
+        }
+        if(b.initialRole === 'initial_shop_global' && b.type === 4){
+            seedOne(b, shopItems, 120);
+            shopItems.forEach(function(itemID){
+                b.setPrices(itemID, 18, 28);
+            });
+            b.setGold(Math.max(b.getGold(), 5000));
+            b.setProperty('gold', b.getGold());
+        }
+    }
+};
+
+GameServer.ensureInitialDefenseBuildings = function(){
+    var DIST = 15;
+    var hasBuildingAt = function(x, y){
+        for(var id in GameServer.buildings){
+            if(!GameServer.buildings.hasOwnProperty(id)) continue;
+            var b = GameServer.buildings[id];
+            if(b.x === x && b.y === y) return true;
+        }
+        return false;
+    };
+    var guardCountFor = function(targetID){
+        var n = 0;
+        for(var id in GameServer.buildings){
+            if(!GameServer.buildings.hasOwnProperty(id)) continue;
+            var b = GameServer.buildings[id];
+            if(b.initialRole === 'initial_guard_tower' && Number(b.guardOf) === Number(targetID)) n++;
+        }
+        return n;
+    };
+    var buildCandidates = function(base){
+        // Fixed placement:
+        // - Central hall (type 10): left 5 cells closer, right 5 cells farther.
+        // - Others: symmetric left/right 15 cells.
+        if (base.type === 10) {
+            return [
+                {x: base.x - (DIST - 5), y: base.y}, // left near 5
+                {x: base.x + (DIST + 5), y: base.y}  // right far 5
+            ];
+        }
+        if (base.initialRole === 'initial_rest_shack') {
+            // Requested fixed guard for shack around (104,260): right-side at (116,257).
+            return [
+                {x: base.x + 12, y: base.y - 3},
+                {x: base.x - 12, y: base.y - 3}
+            ];
+        }
+        if (base.initialRole === 'initial_taskhouse') {
+            // Taskhouse: prefer right-side guard first.
+            return [
+                {x: base.x + DIST, y: base.y},
+                {x: base.x - DIST, y: base.y}
+            ];
+        }
+        return [
+            {x: base.x - DIST, y: base.y},
+            {x: base.x + DIST, y: base.y}
+        ];
+    };
+    for(var id in GameServer.buildings){
+        if(!GameServer.buildings.hasOwnProperty(id)) continue;
+        var base = GameServer.buildings[id];
+        if(!base || !base.initialBuilding) continue;
+        if(base.initialRole === 'initial_guard_tower' || base.initialRole === 'initial_lumber_camp') continue;
+        var wanted = (base.type === 10 ? 2 : 1);
+        var existing = guardCountFor(base.id);
+        if(existing >= wanted) continue;
+        var candidates = buildCandidates(base);
+        for(var i = 0; i < candidates.length && existing < wanted; i++){
+            var tx = candidates[i].x;
+            var ty = candidates[i].y;
+            if(GameServer.checkCollision(tx, ty) || hasBuildingAt(tx, ty)) continue;
+            GameServer.buildCivBuilding({
+                x: tx, y: ty, type: 2, civ: true, campID: base.campID || 0, built: true,
+                initialBuilding: true, initialRole: 'initial_guard_tower', guardOf: base.id
+            });
+            existing++;
+        }
+    }
+};
+
+GameServer.ensureInitialLumberCamps = function(targetCount){
+    var existing = 0;
+    for(var id in GameServer.buildings){
+        if(!GameServer.buildings.hasOwnProperty(id)) continue;
+        var b = GameServer.buildings[id];
+        if(b.initialRole === 'initial_lumber_camp') existing++;
+    }
+    var missing = Math.max(0, (targetCount || 5) - existing);
+    if(!missing) return;
+    var markers = (GameServer.resourceMarkers || []).slice();
+    for(var i = markers.length - 1; i > 0; i--){
+        var j = Math.floor(Math.random() * (i + 1));
+        var tmp = markers[i]; markers[i] = markers[j]; markers[j] = tmp;
+    }
+    var hasBuildingAt = function(x, y){
+        for(var bid in GameServer.buildings){
+            if(!GameServer.buildings.hasOwnProperty(bid)) continue;
+            var bb = GameServer.buildings[bid];
+            if(bb.x === x && bb.y === y) return true;
+        }
+        return false;
+    };
+    var campID = 0;
+    for(var cid in GameServer.camps){ campID = Number(cid); break; }
+    var around = [[0,0],[1,0],[-1,0],[0,1],[0,-1],[2,0],[-2,0],[0,2],[0,-2]];
+    for(var m = 0; m < markers.length && missing > 0; m++){
+        var mx = Number(markers[m][0]);
+        var my = Number(markers[m][1]);
+        for(var k = 0; k < around.length && missing > 0; k++){
+            var lx = mx + around[k][0];
+            var ly = my + around[k][1];
+            if(GameServer.checkCollision(lx, ly) || hasBuildingAt(lx, ly)) continue;
+            GameServer.buildCivBuilding({
+                x: lx, y: ly, type: 6, civ: true, campID: campID, built: true,
+                initialBuilding: true, initialRole: 'initial_lumber_camp'
+            });
+            missing--;
+        }
+    }
+};
+
 /**
  * Read the item spawn locations from data file items.json.
  * Called during the initialization sequence.
@@ -469,6 +641,7 @@ GameServer.loadItems = function(){
     itemsOnMap.forEach(function(item){
         var x = item[0];
         var y = item[1];
+        if(!GameServer.isWithinWorldBounds(x,y)) return;
 
         var type = item[2];
         // don't check for hard collisions, otherwise stones don't spawn
@@ -490,7 +663,9 @@ GameServer.loadItems = function(){
  */
 GameServer.loadMarkers = function(){
     var hrstart = process.hrtime();
-    GameServer.resourceMarkers = resourceMarkers;
+    GameServer.resourceMarkers = resourceMarkers.filter(function(m){
+        return Array.isArray(m) && GameServer.isWithinWorldBounds(m[0], m[1]);
+    });
     GameServer.resourceMarkers.forEach(function(m){
        var region = GameServer.getRegion({x:m[0],y:m[1]});
        GameServer.regions[region].addResource({x:m[0],y:m[1]});
@@ -538,9 +713,11 @@ GameServer.loadMarkers = function(){
  */
 GameServer.setUpSpawnZones = function(){
     var hrstart = process.hrtime();
-    if(GameServer.config.get('wildlife.nolife')) return;
-
     GameServer.spawnZones = [];
+    if(GameServer.config.get('wildlife.nolife')) {
+        GameServer.updateStatus();
+        return;
+    }
     animalsClusters.forEach(function(animal){
         var x = animal[0];
         var y = animal[1];
@@ -585,10 +762,41 @@ GameServer.setUpCamps = function(){
         }else{
             camps.forEach(GameServer.addCamp);
         }
+        GameServer.ensureCampsFromConfig();
+        GameServer.needToSpawnCamps = true;
         var hrend = process.hrtime(hrstart);
         console.log('setUpCamps execution time: %ds %dms', hrend[0], hrend[1] / 1000000);
         console.log(process.memoryUsage().heapUsed/1024/1024,'Mb memory used');
         GameServer.updateStatus();
+    });
+};
+
+GameServer.ensureCampsFromConfig = function(){
+    var campsData = JSON.parse(fs.readFileSync('./assets/data/camps.json').toString());
+    var existing = Object.keys(GameServer.camps).map(function(id){
+        return GameServer.camps[id];
+    });
+    Object.keys(campsData).forEach(function(key){
+        var data = campsData[key];
+        var matched = existing.find(function(c){
+            return Utils.chebyshev(c.center, data.center) <= 8;
+        });
+        if(matched){
+            if(!matched.bldData || !matched.bldData.length){
+                matched.bldData = data.buildings;
+            }
+            return;
+        }
+        var camp = new Camp(GameServer.lastCampID++, data.center, data.buildings);
+        var document = new GameServer.CampModel(camp);
+        document.save(function(err,doc){
+            if(err) return console.warn('Failed to save camp from config:', err.message);
+            camp.mongoID = doc._id.toString();
+        });
+        GameServer.camps[camp.id] = camp;
+        existing.push(camp);
+        GameServer.needToSpawnCamps = true;
+        console.log('Camp injected from config at', data.center.x, data.center.y);
     });
 };
 
@@ -616,7 +824,7 @@ GameServer.readCamps = function(){
  * Called by `GameServer.setUpCamps` when reading camps from DB.
  */
 GameServer.addCamp = function(data){
-    var camp = new Camp(data.id, data.center);
+    var camp = new Camp(data.id, data.center, data.bldData || data.buildings || []);
     GameServer.camps[camp.id] = camp;
 };
 
@@ -759,6 +967,7 @@ GameServer.economyTurn = function(){
     GameServer.updateEconomicEntities(GameServer.buildings); // prod, build, ...
     GameServer.updateEconomicEntities(GameServer.players); // food, shelter ...
 
+    if(!Array.isArray(GameServer.spawnZones)) GameServer.spawnZones = [];
     GameServer.spawnZones.forEach(function(zone){ // animals spawn
         zone.update();
     });
@@ -815,23 +1024,40 @@ GameServer.getPlayer = function(socketID){
  * @param {Object} data - Object containing the data sent by the client (e.g. name, region ...)
  * @returns {Player} The created Player object.
  */
+GameServer.inferRoleFromName = function(name){
+    var normalized = String(name || '').toLowerCase();
+    if (normalized.includes('teacher') || normalized.includes('老师')) return 'teacher';
+    return 'student';
+};
+
 GameServer.addNewPlayer = function(socket,data){
+    console.log('[DEBUG] GameServer.addNewPlayer called with data:', data);
     if(data.tutorial) return GameServer.addNewTutorialPlayer(socket, data);
+    if(!data.characterName && socket && socket.userData && socket.userData.username){
+        data.characterName = socket.userData.username;
+    }
     if(!data.characterName){
         if(data.tutorial){
             data.characterName = 'Newbie';
         }else{
+            console.error('[DEBUG] GameServer.addNewPlayer: characterName is missing! Sending error to client.');
             GameServer.server.sendError(socket); // TODO: make a dict of errors somewhere
             return null;
         }
     }
+    data.characterName = String(data.characterName).trim().substring(0,20);
+    if(!data.characterName) data.characterName = 'Newbie';
     var region = data.selectedRegion;
     if(region === undefined) region = 0;
 
+    if(!data.role) data.role = GameServer.inferRoleFromName(data.characterName);
+
+    console.log('[DEBUG] GameServer.addNewPlayer: setting up player with name:', data.characterName, 'region:', region, 'role:', data.role);
     var player = new Player();
-    player.setUp(++GameServer.lastPlayerID, data.characterName, region);
+    player.setUp(++GameServer.lastPlayerID, data.characterName, region, data.role);
     if(!data.log) player.disableLogging();
   
+    console.log('[DEBUG] GameServer.addNewPlayer: calling postProcessPlayer...');
     GameServer.postProcessPlayer(socket,player);
     if(!player.isInstanced()) GameServer.saveNewPlayerToDb(socket,player);
 
@@ -887,6 +1113,14 @@ GameServer.loadPlayer = function(socket,data){
             var player = new Player();
             player.setMongoID(doc._id);
             player.getDataFromDb(doc);
+            if (data.role) {
+                player.role = data.role;
+            } else {
+                var inferredRole = GameServer.inferRoleFromName(player.name);
+                if (!player.role || player.role === 'student' && inferredRole === 'teacher') {
+                    player.role = inferredRole;
+                }
+            }
             if(!data.log) player.disableLogging();
 
             GameServer.postProcessPlayer(socket,player);
@@ -1046,7 +1280,7 @@ GameServer.handleChat = function(text,socketID){
  */
 GameServer.checkCollision = function(x,y){
     if(x < 0  || y < 0) return true;
-    if(x >= World.worldWidth || y > World.worldHeight) return true;
+    if(x >= World.worldWidth || y >= World.worldHeight) return true;
     return !!GameServer.collisions.get(x,y);
 };
 
@@ -1075,6 +1309,43 @@ GameServer.findPath = function(from,to,seek){
  */
 GameServer.isWithinAggroDist = function(a,b){
     return Utils.boxesDistance(a.getRect(),b.getRect()) <= GameServer.battleParameters.aggroRange;
+};
+
+GameServer.getPublicProtectionCenters = function(){
+    var centers = [];
+    for(var id in GameServer.buildings){
+        if(!GameServer.buildings.hasOwnProperty(id)) continue;
+        var b = GameServer.buildings[id];
+        if(!b || !b.initialBuilding || b.civ) continue;
+        centers.push({
+            x: b.x + Math.floor((b.cellsWidth || 1) / 2),
+            y: b.y - Math.floor((b.cellsHeight || 1) / 2),
+            role: b.initialRole || ''
+        });
+    }
+    return centers;
+};
+
+GameServer.isInProtectedPublicZone = function(x,y){
+    var radius = parseInt((GameServer.civsParameters || {}).publicSafeRadius);
+    if(!Number.isFinite(radius) || radius < 0) radius = 9;
+    var centers = GameServer.getPublicProtectionCenters();
+    for(var i = 0; i < centers.length; i++){
+        if(Utils.euclidean({x:x,y:y}, centers[i]) <= radius) return true;
+    }
+    return false;
+};
+
+GameServer.isInCentralHallKillZone = function(x,y){
+    var radius = parseInt((GameServer.civsParameters || {}).centralHallKillRadius);
+    if(!Number.isFinite(radius) || radius < 0) radius = 12;
+    var centers = GameServer.getPublicProtectionCenters().filter(function(c){
+        return c.role === 'initial_hall';
+    });
+    for(var i = 0; i < centers.length; i++){
+        if(Utils.euclidean({x:x,y:y}, centers[i]) <= radius) return true;
+    }
+    return false;
 };
 
 /**
@@ -1109,6 +1380,10 @@ GameServer.getDefaultPrices = function(){
 GameServer.handleBuildingClick = function(data,socketID){
     var player = GameServer.getPlayer(socketID);
     var target = GameServer.buildings[data.id];
+    if(!target || [10,11,999].includes(parseInt(target.type))) return;
+    if(target.isSameTeam && target.isSameTeam(player)) return;
+    var targetData = GameServer.buildingsData[target.type];
+    if(targetData && targetData.canFight === false) return;
 
     if(!target.isDestroyed() && !target.isInFight()){
         //if(Utils.multiTileChebyshev(player.getRect(),target.getRect()) <= GameServer.battleParameters.aggroRange) {
@@ -1258,14 +1533,33 @@ GameServer.updateSZActivity = function(){
 GameServer.pickUpItem = function(player,itemID){
     if(!GameServer.items.hasOwnProperty(itemID)) return false;
     var item = GameServer.items[itemID];
-    // TODO: check for proximity
-    GameServer.forage(player,item.type);
-    if(GameServer.itemsData[item.type].coitems){
-        GameServer.itemsData[item.type].coitems.forEach(function(cotype){
-            GameServer.forage(player,cotype);
+    var itemData = GameServer.itemsData[item.type];
+    if(!itemData) return false;
+    GameServer.forage(player, item.type);
+    
+    var knowledgeList = GameServer.knowledgeData;
+    if(knowledgeList && knowledgeList.length > 0) {
+        var randomKnowledge = knowledgeList[Math.floor(Math.random() * knowledgeList.length)];
+        var notifText = '学习到知识：' + randomKnowledge;
+        player.addNotif(notifText);
+        var classID = Number.isInteger(player.class) ? player.class : 0;
+        player.gainClassXP(classID, 1, true);
+        
+        // 任务学习经验：独立命名空间，不写入战斗属性链
+        player.bumpMissionStat('learningXP', 1);
+
+        var socket = GameServer.server.getSocket(player.socketID);
+        if(socket) socket.emit('knowledge-popup', {
+            itemType: item.type,
+            title: '学习到知识',
+            content: notifText,
+            xp: 1
         });
+    } else {
+        player.addNotif('该物品没有包含知识。');
     }
-    if(GameServer.itemsData[item.type].collides) GameServer.collisions.delete(item.x,item.y);
+
+    if(itemData.collides) GameServer.collisions.delete(item.x,item.y);
     GameServer.removeEntity(item);
     return true;
 };
@@ -1353,6 +1647,13 @@ GameServer.handleBattle = function(attacker,attacked){
         console.log('Attacked in fight:',attacked.isInFight() );
         return false;
     }
+    // Avoid "attacked before visible" when entering a new AOI: NPC auto-aggro cannot
+    // start battle against players during the short post-transition grace window.
+    if(!attacker.isPlayer && attacked.isPlayer){
+        if(GameServer.isInVisibilityGrace(attacked)) return false;
+        // Prevent "spawn-in then instant hit": only allow auto-aggro after AOI sync flushes.
+        if(GameServer.isAwaitingAOISync(attacked)) return false;
+    }
     // TODO: check for proximity
     var area = GameServer.computeBattleArea(attacker,attacked);
     if(!area){
@@ -1362,6 +1663,11 @@ GameServer.handleBattle = function(attacker,attacked){
     }
     var battle = GameServer.checkBattleOverlap(area);
     if(!battle) battle = new Battle();
+    if(!GameServer.canAddFightersToBattle(battle,[attacker,attacked])){
+        if(attacker.isPlayer) attacker.addMsg('Battle is full');
+        if(attacked.isPlayer) attacked.addMsg('Battle is full');
+        return false;
+    }
 
     battle.addFighter(attacker);
     battle.addFighter(attacked);
@@ -1378,6 +1684,55 @@ GameServer.handleBattle = function(attacker,attacked){
     if(attacked.entityCategory == 'PlayerBuilding') GameServer.notifyPlayer(attacked.owner,'Your '+attacked.name+' was attacked by '+attacker.name);
     if(attacked.isCiv || attacker.isCiv) GameServer.addMarker('conflict',attacked.x,attacked.y);
     return true;
+};
+
+GameServer.isInVisibilityGrace = function(entity){
+    if(!entity || !entity.isPlayer) return false;
+    var graceMs = parseInt(GameServer.battleParameters.visibilityGraceMs);
+    if(!Number.isFinite(graceMs) || graceMs < 0) graceMs = 3000;
+    return !!entity.lastAOITransitionAt && (Date.now() - entity.lastAOITransitionAt < graceMs);
+};
+
+GameServer.isAwaitingAOISync = function(entity){
+    return !!(entity && entity.isPlayer && Array.isArray(entity.newAOIs) && entity.newAOIs.length > 0);
+};
+
+GameServer.getAOIsInRadius = function(centerAOI, radius){
+    if(!Number.isFinite(centerAOI)) return [];
+    var r = parseInt(radius);
+    if(!Number.isFinite(r) || r < 1) r = 1;
+    if(r > 3) r = 3;
+    var width = World.nbChunksHorizontal;
+    var height = World.nbChunksVertical;
+    if(!width || !height) return Utils.listAdjacentAOIs(centerAOI);
+    var cx = centerAOI % width;
+    var cy = Math.floor(centerAOI / width);
+    var list = [];
+    for(var dy = -r; dy <= r; dy++){
+        for(var dx = -r; dx <= r; dx++){
+            var x = cx + dx;
+            var y = cy + dy;
+            if(x < 0 || y < 0 || x >= width || y >= height) continue;
+            list.push(y * width + x);
+        }
+    }
+    return list;
+};
+
+GameServer.getMaxBattleFighters = function(){
+    var max = parseInt(GameServer.battleParameters.maxFighters);
+    return (max >= 2 ? max : 4);
+};
+
+GameServer.canAddFightersToBattle = function(battle,fighters){
+    var max = GameServer.getMaxBattleFighters();
+    if(!battle) return fighters.length <= max;
+    var current = battle.fighters ? battle.fighters.length : 0;
+    var extra = 0;
+    fighters.forEach(function(f){
+        if(!battle.hasFighter || !battle.hasFighter(f)) extra++;
+    });
+    return current + extra <= max;
 };
 
 /**
@@ -1463,10 +1818,12 @@ GameServer.checkBattleOverlap = function(area){
  * @param {Player|NPC} f - The entity who stepped in the Battle.
  */
 GameServer.expandBattle = function(battle,f){
+    if(!GameServer.canAddFightersToBattle(battle,[f])) return false;
     var area = f.getBattleAreaAround();
     // console.warn('area for ',f.getShortID(),':',area.toList());
     battle.addFighter(f);
     GameServer.addBattleArea(area.toList(),battle);
+    return true;
 };
 
 /**
@@ -1491,6 +1848,7 @@ GameServer.checkForBattle = function(x,y){
  */
 GameServer.connectToBattle = function(entity,cell){
     var battle = cell.battle;
+    if(!GameServer.canAddFightersToBattle(battle,[entity])) return false;
     var area = GameServer.computeBattleArea(entity,cell,3);
     if(!area){
         console.warn('No area found');
@@ -1499,6 +1857,7 @@ GameServer.connectToBattle = function(entity,cell){
     battle.addFighter(entity);
     GameServer.addBattleArea(area,battle);
     GameServer.expandBattle(battle,entity);
+    return true;
 };
 
 /**
@@ -1554,6 +1913,7 @@ GameServer.addSurroundingFighters = function(battle){
     // implies Chebyshev distance
     var neighbors = GameServer.getEntitiesAt(Math.floor(center.x-r/2),Math.floor(center.y-r/2),r,r);
     for(var i = 0; i < neighbors.length; i++){
+        if(!GameServer.canAddFightersToBattle(battle,[])) break;
         var entity = neighbors[i];
         if(entity.canFight() && entity.isAvailableForFight()) {
             console.log('Adding nearby',entity.getShortID());
@@ -1671,6 +2031,18 @@ GameServer.handleGold = function(data,socketID){
  * @param {String} socketID - ID of the socket of the player.
  * @returns {boolean} Whether the action succeeded or not (for the tests)
  */
+GameServer.handleHomeworkSubmitted = function(data, socketID) {
+    var player = GameServer.players[socketID];
+    if(!player) return;
+    
+    // 任务提交计数：独立命名空间，不写入战斗属性链
+    player.bumpMissionStat('submissions', 1);
+    player.bumpMissionStat('learningXP', 10);
+    
+    player.addNotif('作业提交成功！提交次数+1，平时成绩+10');
+    player.save();
+};
+
 GameServer.handleShop = function(data,socketID) {
     var player = GameServer.getPlayer(socketID);
     var item = data.id;
@@ -1737,7 +2109,7 @@ GameServer.handleShop = function(data,socketID) {
             player.giveGold(price, true);
             building.takeGold(price);
             GameServer.updateVigor(player,'sell');
-            player.gainClassXP(GameServer.classes.merchant,Math.floor(price/10), true); // TODO: factor in class level
+            player.bumpMissionStat('marketPoints', Math.max(1, Math.floor(price / 10)));
         }
         var verb = (isFinancial ? 'Sold' : 'Gave');
         player.takeItem(item, nb, 'backpack', true, verb); // true = notify
@@ -1784,12 +2156,20 @@ GameServer.purchaseAbility = function(aid, socketID){
  * @returns {boolean} Whether the action succeeded or not (for the tests).
  */
 GameServer.handleBuild = function(data,socketID) {
-    var bid = data.id;
+    var bid = parseInt(data.id);
     var tile = data.tile;
     var player = GameServer.getPlayer(socketID);
-    if(!player.bldRecipes.includes(parseInt(bid))){
+    var isTeacherDesk = (bid === 999);
+    var hasPermission = (!isTeacherDesk || player.role === 'teacher');
+    if(!hasPermission){
+        player.addMsg('只有老师可以建造讲台');
+        return false;
+    }
+    var hasRecipe = player.bldRecipes.includes(bid);
+    // Teachers can still build Teacher's Desk even if the recipe packet is stale.
+    if(!hasRecipe && !(isTeacherDesk && player.role === 'teacher')){
         console.log(bid,player.bldRecipes);
-        console.log('Building type already owned');
+        console.log('Building type unavailable in recipes');
         return false;
     }
     if(Utils.euclidean(player,tile) > 20){
@@ -1800,12 +2180,12 @@ GameServer.handleBuild = function(data,socketID) {
     if(player.isInstanced()) buildPermit = 1; //hack
     if (buildPermit === 1) {
         GameServer.buildPlayerBuilding(player, bid, tile);
-        player.addNotif('Started building a '+GameServer.buildingsData[bid].name);
+        player.addNotif('开始建造：' + GameServer.buildingsData[bid].name);
         Prism.logEvent(player,'newbuilding',{x:tile.x,y:tile.y,building:bid});
     } else if(buildPermit === -1) { // collision
-        player.addMsg('I can\'t build there!');
+        player.addMsg('这里不能建造');
     }else if(buildPermit === -2){
-        player.addMsg('There is something in the way!');
+        player.addMsg('有障碍物，无法建造');
     }
 };
 
@@ -1907,13 +2287,11 @@ GameServer.buildCivBuilding = function(data){
     var building = new Building(data);
     var document = new GameServer.BuildingModel(building);
     building.mongoID = document._id;
+    // Don't wait for save to complete before embedding
     document.save(function (err) {
         if (err) return console.error(err);
     });
     building.embed();
-    GameServer.setFlag('buildingsMarkers');
-    GameServer.computeFrontier(true);
-    GameServer.updateSZActivity();
     return building;
 };
 
@@ -1941,7 +2319,7 @@ GameServer.listBuildingMarkers = function(instance){
         var building = GameServer.buildings[bid];
         if(!building.isOfInstance(instance)) continue;
         if(building.civ && !building.built) continue;
-        if(!GameServer.isNotInFoW(building.x,building.y)) continue;
+        if(!building.initialBuilding && !GameServer.isNotInFoW(building.x,building.y)) continue;
         var bld = building.mapTrim();
         list.push(bld);
     }
@@ -1994,10 +2372,14 @@ GameServer.updateVigor = function(player, action, multiplier){
 };
 
 GameServer.findNextFreeCell = function(x,y){
-    var stoppingCritetion = 100;
+    var stoppingCritetion = 50000;
     var counter = 0;
     var queue = [];
-    queue.push({x:x,y:y});
+    var seen = new Set();
+    var startX = Math.max(0, Math.min(World.worldWidth - 1, Math.floor(x)));
+    var startY = Math.max(0, Math.min(World.worldHeight - 1, Math.floor(y)));
+    queue.push({x:startX,y:startY});
+    seen.add(startX + ':' + startY);
     var contour = [[-1,0],[-1,-1],[0,-1],[1,-1],[1,0],[1,1], [0,1],[-1,1]];
     while(queue.length > 0){
         var node = queue.shift();
@@ -2009,6 +2391,10 @@ GameServer.findNextFreeCell = function(x,y){
                 x: node.x + contour[i][0],
                 y: node.y + contour[i][1]
             };
+            if(candidate.x < 0 || candidate.y < 0 || candidate.x >= World.worldWidth || candidate.y >= World.worldHeight) continue;
+            var key = candidate.x + ':' + candidate.y;
+            if(seen.has(key)) continue;
+            seen.add(key);
             if(!GameServer.checkCollision(candidate.x,candidate.y)) return candidate;
             queue.push(candidate);
         }
@@ -2104,8 +2490,27 @@ GameServer.handlePath = function(data,socketID){
         console.warn('ERROR: no player for handlePath');
         return;
     }
+    if(player.inFight && player.battle && !player.battle.isPosition(player.x, player.y)){
+        player.battle.forceEndReason = '战斗区域异常，已自动脱离';
+        player.battle.end();
+        return;
+    }
     player.setAction(data.action);
-    player.setPath(data.path);
+    if(!data.path || !data.path.length) return;
+    var sanitizedPath = [];
+    for(var i = 0; i < data.path.length; i++){
+        var step = data.path[i];
+        if(!Array.isArray(step) || step.length < 2) break;
+        var x = parseInt(step[0]);
+        var y = parseInt(step[1]);
+        if(!GameServer.isWithinWorldBounds(x,y) || GameServer.checkCollision(x,y)) break;
+        if(player.inFight){
+            if(!player.battle || !player.battle.isPosition(x,y)) break;
+        }
+        sanitizedPath.push([x,y]);
+    }
+    if(sanitizedPath.length <= 1) return;
+    player.setPath(sanitizedPath);
     if(player.inFight){
         // TODO: if(player.inBattleRange(x,y)) ...
         player.battle.processAction(player,{
@@ -2203,11 +2608,16 @@ GameServer.handleTutorialStep = function(step,socketID){
 GameServer.handleAOItransition = function(entity,previous){
     // When something moves from one AOI to another (or appears inside an AOI), identify which AOIs should be notified and update them
     // Model: update many, fetch one
-    var AOIs = Utils.listAdjacentAOIs(entity.aoi);
+    var aoiSyncRadius = 1;
+    if(entity.isPlayer){
+        aoiSyncRadius = parseInt((GameServer.miscParameters || {}).aoiPrefetchRadius);
+        if(!Number.isFinite(aoiSyncRadius) || aoiSyncRadius < 1) aoiSyncRadius = 2;
+    }
+    var AOIs = GameServer.getAOIsInRadius(entity.aoi, aoiSyncRadius);
     var newAOIs = [];
     var oldAOIs = [];
     if(previous){
-        var previousAOIs = Utils.listAdjacentAOIs(previous);
+        var previousAOIs = GameServer.getAOIsInRadius(previous, aoiSyncRadius);
         // Array_A.diff(Array_B) returns the elements in A that are not in B
         // This is used because only the AOIs that are now adjacent, but were not before, need an update. Those who where already adjacent are up-to-date
         newAOIs = AOIs.diff(previousAOIs);
@@ -2394,6 +2804,10 @@ GameServer.computeRegions = function(){
 };
 
 GameServer.getRegion = function(entity){
+    // Campus mode: temporarily disable region partitioning.
+    // Everything belongs to region 0.
+    if(GameServer.regions && GameServer.regions[0]) return 0;
+
     var cache = GameServer.regionsCache.get(entity.x,entity.y);
     if(cache) return cache;
     var min = 999999;
@@ -2539,10 +2953,20 @@ GameServer.checkForAggro = function(){
 GameServer.updateNPC = function(){
     Object.keys(GameServer.animals).forEach(function(key) {
         var a = GameServer.animals[key];
+        if(!a) return;
+        if(GameServer.isInCentralHallKillZone(a.x,a.y)){
+            GameServer.removeEntity(a);
+            return;
+        }
         a.updateWander();
     });
     Object.keys(GameServer.civs).forEach(function(key) {
         var a = GameServer.civs[key];
+        if(!a) return;
+        if(GameServer.isInCentralHallKillZone(a.x,a.y)){
+            GameServer.removeEntity(a);
+            return;
+        }
         a.updateBehavior();
     });
 };

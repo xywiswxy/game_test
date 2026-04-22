@@ -12,6 +12,21 @@ import World from '../shared/World'
 
 import itemsData from '../assets/data/items.json'
 
+var suspiciousItemTooltip = {
+    26: {
+        title: '奇怪的石头',
+        body: '一块可疑的石头，仿佛有智慧的痕迹。\n经验值 +1'
+    },
+    30: {
+        title: '奇怪的羽毛',
+        body: '一堆可疑的羽毛，仿佛有智慧的痕迹。\n经验值 +1'
+    },
+    7: {
+        title: '奇怪的木头',
+        body: '几根可疑的木头，仿佛有智慧的痕迹。\n经验值 +1'
+    }
+};
+
 var Item = new Phaser.Class({
 
     Extends: CustomSprite,
@@ -64,11 +79,14 @@ var Item = new Phaser.Class({
     remove: function(){
         CustomSprite.prototype.remove.call(this);
         if(this.collides) Engine.collisions.delete(this.tileX,this.tileY);
-        this.orientationPin.hide();
+        if(this.orientationPin) this.orientationPin.hide();
         delete Engine.items[this.id];
     },
 
     manageOrientationPin: function(){
+        // Performance mode: disable edge pins for items
+        this.orientationPin.hide();
+        return;
         if(Engine.camera.cull([this]).length){
             this.orientationPin.hide();
         }else{
@@ -112,7 +130,11 @@ var Item = new Phaser.Class({
     setCursor: function(){
         if(BattleManager.inBattle || Engine.inMenu) return;
         UI.setCursor('item');
-        UI.tooltip.updateInfo('pickupItem',{id:this.itemType});
+        if(suspiciousItemTooltip[this.itemType]){
+            UI.tooltip.updateInfo('free', suspiciousItemTooltip[this.itemType]);
+        }else{
+            UI.tooltip.updateInfo('pickupItem',{id:this.itemType});
+        }
         UI.tooltip.display();
     },
 

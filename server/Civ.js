@@ -105,9 +105,16 @@ Civ.prototype.findRandomDestination = function(){
     var xMax = Utils.clamp(this.camp.center.x+campR,0,World.worldWidth);
     var yMin = Utils.clamp(this.camp.center.y-campR,0,World.worldHeight);
     var yMax = Utils.clamp(this.camp.center.y+campR,0,World.worldHeight);
+    for(var i = 0; i < 8; i++){
+        var candidate = {
+            x: Utils.clamp(this.x + Utils.randomInt(-r,r),xMin,xMax),
+            y: Utils.clamp(this.y + Utils.randomInt(-r,r),yMin,yMax)
+        };
+        if(!GameServer.isInProtectedPublicZone(candidate.x,candidate.y)) return candidate;
+    }
     return {
-        x: Utils.clamp(this.x + Utils.randomInt(-r,r),xMin,xMax),
-        y: Utils.clamp(this.y + Utils.randomInt(-r,r),yMin,yMax)
+        x: Utils.clamp(this.camp.center.x, xMin, xMax),
+        y: Utils.clamp(this.camp.center.y, yMin, yMax)
     };
 };
 

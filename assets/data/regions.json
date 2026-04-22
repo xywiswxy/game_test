@@ -1,16 +1,16 @@
 {
   "0":{
     "id": 0,
-    "name": "New Beginning",
-    "x": 512,
-    "y": 654,
+    "name": "UESTC",
+    "x": 151,
+    "y": 323,
     "starting": true
   },
   "1":{
     "id": 1,
     "name": "Saarinen",
-    "x": 1203,
-    "y": 154,
+    "x": 200,
+    "y": 200,
     "starting": true
   },
   "2":{

@@ -61,9 +61,21 @@ var Tooltip = new Phaser.Class({
                 break;
             case 'building':
                 var bld = Engine.buildings[data.id];
-                var owner = bld.isOwned() ? 'Your' : bld.ownerName+'\'s';
-                if(bld.civBuilding) owner = 'Enemy';
-                this.setTitle(owner+' '+bld.name);
+                var displayBuildingName = bld.name;
+                var ownerLabel = bld.ownerName;
+                var isDefaultOwner = (!ownerLabel || ownerLabel === 'John Doe');
+                if (!ownerLabel || ownerLabel === 'John Doe') {
+                    ownerLabel = bld.civBuilding ? 'Enemy' : 'Player';
+                }
+                var owner = bld.isOwned() ? 'Your' : ownerLabel + '\'s';
+                if (bld.buildingType == 10 && isDefaultOwner) {
+                    owner = '';
+                }
+                if (bld.buildingType == 11 && !bld.isOwned() && isDefaultOwner) {
+                    displayBuildingName = '无名的任务小屋';
+                    owner = '';
+                }
+                this.setTitle((owner ? owner + ' ' : '') + displayBuildingName);
                 if(bld.isBuilt()) this.setBar(bld.stats['hp'].getValue(),bld.stats['hpmax'].getValue());
                 break;
             case 'buildingdata':
@@ -172,7 +184,7 @@ var Tooltip = new Phaser.Class({
         var i = 0;
         for(var classID in rewards){
             this.getChildByID('xp_'+i).innerHTML = rewards[classID];
-            this.getChildByID('class_'+i).innerHTML = classData[classID].name+' XP';
+            this.getChildByID('class_'+i).innerHTML = classData[classID].name+' 平时成绩';
             i++;
         }
     },

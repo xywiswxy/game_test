@@ -3,7 +3,25 @@
 <head>
     <meta charset="UTF-8">
     <script src="/socket.io/socket.io.js"></script>
-    <title>Westward</title>
+    <script>
+        window.onerror = function(msg, url, lineNo, columnNo, error) {
+            var errDiv = document.createElement('div');
+            errDiv.style.position = 'fixed';
+            errDiv.style.top = '10%';
+            errDiv.style.left = '10%';
+            errDiv.style.background = 'rgba(255,0,0,0.8)';
+            errDiv.style.color = 'white';
+            errDiv.style.padding = '15px';
+            errDiv.style.zIndex = '999999';
+            errDiv.style.maxWidth = '80%';
+            errDiv.style.fontSize = '12px';
+            errDiv.innerHTML = '<button onclick="this.parentNode.remove()" style="float:right;background:black;color:white;border:none;">X</button>' + 
+                               '<h4>Client Error</h4><p><b>Msg:</b> ' + msg + '</p><p><b>Line:</b> ' + lineNo + '</p><p style="max-height:100px;overflow-y:auto;"><b>Stack:</b> ' + (error ? error.stack : 'N/A') + '</p>';
+            document.body.appendChild(errDiv);
+            return false;
+        };
+    </script>
+    <title>UESTCLAND</title>
     <link rel="shortcut icon" type="image/x-icon" href="assets/images/favicon.ico">
     <!-- Global site tag (gtag.js) - Google Analytics -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=UA-93796414-4"></script>
@@ -21,6 +39,9 @@
     <div class="fontPreloadTreamd">.</div>
     <div id='game'>
     </div>
+
+    <!-- HTML Login Overlay Removed -->
+
     <div style='text-align: center;'>
         <div id="browser" class="danger"></div>
         <div id="danger" class="danger"></div>
@@ -32,11 +53,7 @@
         </div>
     </div>
     
-    <div id="social" style='text-align: center;'>
-        Join the community on <a target="_blank" href='https://join.slack.com/t/dynetisgames/shared_invite/enQtMTc0NzU2MjgzNDExLTNiMTMwNDJmMGQ1Y2FjM2ZhYTFhMGYzNWEyYmE3MjQ2YzAyNzYwYjQyODllZTZlYzM3ZDM0MGRiMGQyNjIxNWM' title='Slack'><img src='assets/images/social-slack.png'/></a> 
-        or <a target="_blank" href='https://discord.gg/NzUnS7F' title='Discord'><img src='assets/images/discord-social.png'/></a>
-        and drop feedback on <a target="_blank" href='https://www.stomt.com/westward' title='Stomt'><img src='assets/images/stomt-social.png'/></a>!
-    </div>
+    <div id="social" style='text-align: center;'></div>
     <div id="disqus_thread"></div>
 <!-- <script>
     if (!(location.hostname === "localhost" || location.hostname === "127.0.0.1")){

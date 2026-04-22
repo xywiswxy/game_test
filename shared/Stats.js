@@ -7,40 +7,71 @@ import Utils from './Utils'
 var Stats = {
     hpmax: {
         min: 0,
-        max: 10000,
-        default: 100,
+        max: 999999,
+        default: 99,
         noModifier: true,
         hidden: true
     },
     hp: {
-        name: 'Vitality',
-        desc: 'Represents how healthy you are. If it gets to 0, you die. Look for medicine to replenish.',
+        name: '生命值',
+        desc: '表示角色当前生命。降为0时会死亡，可通过药品恢复。',
         min: 0,
-        max: 10000,
-        default: 100,
+        max: 999999,
+        default: 99,
         frame: 'heart',
         hasMax: 'hpmax',
-        noModifier: true
+        noModifier: true,
+        hidden: true
     },
     vigor: {
-        name: 'Vigor',
-        desc: 'Decreases as you perform actions and become tired. If it gets too low, it will negatively impact your other stats and disable most of your abilities. Look for shelter to replenish.',
+        name: '体力',
+        desc: '执行动作会消耗体力。体力过低会影响角色状态，可在安全地点休息恢复。',
         min: 0,
         max: 100,
         default: 100,
         noModifier: true,
         frame: 'goldenheart',
-        suffix: '%'
+        suffix: '%',
+        hidden: true
     },
     food: {
-        name: 'Food',
-        desc: 'Decreases over time. As it gets lower, your vigor will decrease faster and faster. Look for food to replenish.',
+        name: '饱腹',
+        desc: '会随时间降低。饱腹越低，体力衰减越快；可通过进食恢复。',
         min: 0,
         max: 100,
         default: 100,
         noModifier: true,
         frame: 'bread',
-        suffix: '%'
+        suffix: '%',
+        hidden: true
+    },
+    Experience_26: {
+        name: '经验',
+        desc: '用来计量玩家捡拾知识信息的次数。',
+        min: 0,
+        max: 999999,
+        default: 0,
+        noModifier: true,
+        frame: 'goldenheart'
+    },
+    Submissions_26: {
+        name: '提交次数',
+        desc: '用来计量提交作业的次数。',
+        min: 0,
+        max: 999999,
+        default: 0,
+        noModifier: true,
+        frame: 'heart'
+    },
+    Hours_26: {
+        name: '游戏时间',
+        desc: '用来记录游戏时间（小时）。',
+        min: 0,
+        max: 999999,
+        default: 0,
+        noModifier: true,
+        frame: 'bread',
+        suffix: 'h'
     },
     dmg: {
         name: 'Damage',

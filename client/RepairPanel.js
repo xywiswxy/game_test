@@ -104,6 +104,8 @@ RepairPanel.prototype.hideInterface = function(){
 };
 
 RepairPanel.prototype.display = function(){
+    var hwDiv = document.getElementById('homework-ui');
+    if (hwDiv) hwDiv.style.display = 'none';
     Panel.prototype.display.call(this);
     this.displayInterface();
 };

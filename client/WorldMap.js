@@ -8,6 +8,7 @@ import Engine from './Engine'
 import {FoWPipeline} from "./shaders";
 import UI from './UI'
 import Utils from '../shared/Utils'
+import World from '../shared/World'
 
 import itemsData from '../assets/data/items.json'
 import buildingsData from '../assets/data/buildings.json'
@@ -17,7 +18,7 @@ var fowID = 0;
 
 var WorldMap = new Phaser.Class({
 
-    Extends: Phaser.GameObjects.RenderTexture,
+    Extends: Phaser.GameObjects.Sprite,
 
     /*
     * README:
@@ -30,10 +31,8 @@ var WorldMap = new Phaser.Class({
         // viewW is either a radius or a rect width; controls the size of area in which pins will appear
         // (it is dissociated from the mask size, which depends on the size of the image used for masking)
         
-        // CustomSprite.call(this, UI.scene, x, y, 'worldmap');
-        Phaser.GameObjects.RenderTexture.call(this, UI.scene, x, y, 3000, 2280);
+        Phaser.GameObjects.Sprite.call(this, UI.scene, x, y, 'worldmap');
         UI.scene.add.displayList.add(this);
-        this.draw('worldmap');
         this.setOrigin(0.5);
         this.displayed = false;
 
@@ -45,6 +44,13 @@ var WorldMap = new Phaser.Class({
         this.scales = [0.35, 0.5, 1];
         this.defaultScale = 0.5;
         this.setScale(this.defaultScale);
+        // Alignment offsets (tile units). Keep neutral by default to avoid marker drift.
+        this.mapAlignOffsetX = 0;
+        this.mapAlignOffsetY = 0;
+        // Map pixel-per-tile ratio derived from actual texture and world size.
+        // This removes the historical hardcoded "2 px per tile" assumption.
+        this.mapTileScaleX = this.width / World.worldWidth;
+        this.mapTileScaleY = this.height / World.worldHeight;
 
         this.center = { // position of map sprite on screen
             x: x,
@@ -67,11 +73,14 @@ var WorldMap = new Phaser.Class({
             this.setInteractive(); // { pixelPerfect: true } // not needed anymore with rendertexture apparently
             this.on('pointerup', this.handleClick.bind(this));
 
-            for(var id in regionsData){
-                var region = regionsData[id];
-                var toponym = new Toponym(this, region.x,region.y,region.name);
-                this.toponyms.push(toponym);
-                toponym.hide();
+            this.showToponyms = false; // Campus mode: disable legacy region names on map
+            if(this.showToponyms){
+                for(var id in regionsData){
+                    var region = regionsData[id];
+                    var toponym = new Toponym(this, region.x,region.y,region.name);
+                    this.toponyms.push(toponym);
+                    toponym.hide();
+                }
             }
         }
         /*UI.scene.input.setDraggable(this);
@@ -99,27 +108,20 @@ var WorldMap = new Phaser.Class({
         if(texture){
             var mask = UI.scene.add.sprite(this.x,this.y,texture);
             mask.setVisible(false);
-            if(Boot.WEBGL){
-                mask.setDepth(2);
-                mask.setScrollFactor(0);
-                this.setMask(new Phaser.Display.Masks.BitmapMask(UI.scene,mask));
-                // UI.backdrop.setMask(new Phaser.Display.Masks.BitmapMask(UI.scene,mask));
-            }else{ // Creates a rect shape based on mask texture
-                var w = mask.frame.width;
-                var h = mask.frame.height;
-                shapeData = {
-                    type: 'rect',
-                    x: this.x-(w/2),
-                    y: this.y-(h/2),
-                    w: w,
-                    h: h
-                };
-            }
+            var w = mask.frame.width;
+            var h = mask.frame.height;
+            shapeData = {
+                type: 'rect',
+                x: this.x-(w/2),
+                y: this.y-(h/2),
+                w: w,
+                h: h
+            };
         }
 
         if(shapeData){
             var shape = UI.scene.make.graphics();
-            shape.fillStyle('#ffffff');
+            shape.fillStyle(0xffffff, 1);
 
             switch(shapeData.type){
                 case 'rect':
@@ -147,9 +149,13 @@ var WorldMap = new Phaser.Class({
     },
 
     focus: function(x,y){
+        // Click coordinates are map-px; convert to tile coordinates dynamically.
         var ox = this.displayOriginX;
         var oy = this.displayOriginY;
-        this.centerMap({x:x/2,y:y/2});
+        this.centerMap({
+            x: x/this.mapTileScaleX - this.mapAlignOffsetX,
+            y: y/this.mapTileScaleY - this.mapAlignOffsetY
+        });
         var dx = this.displayOriginX - ox;
         var dy = this.displayOriginY - oy;
         this.dragMap(dx*this.scaleX,dy*this.scaleY,false);
@@ -232,8 +238,10 @@ var WorldMap = new Phaser.Class({
 
     // Maps a tile coordinate to px coordinate on the map
     computeMapLocation: function(tx,ty){
-        var dx = (tx*2 - this.displayOriginX)*this.scaleX;
-        var dy = (ty*2 - this.displayOriginY)*this.scaleY;
+        var mx = (tx + this.mapAlignOffsetX) * this.mapTileScaleX;
+        var my = (ty + this.mapAlignOffsetY) * this.mapTileScaleY;
+        var dx = (mx - this.displayOriginX)*this.scaleX;
+        var dy = (my - this.displayOriginY)*this.scaleY;
         return {
             x: this.x + dx,
             y: this.y + dy
@@ -350,8 +358,8 @@ var WorldMap = new Phaser.Class({
         // console.log('centering on ',tile);
         // tile is world coordinates, not map px ; if tile is undefined, then it means recenter on whatever current center (used when zooming)
         var o = {
-            x: tile ? tile.x * 2 : this.displayOriginX,
-            y: tile ? tile.y * 2 : this.displayOriginY
+            x: tile ? (tile.x + this.mapAlignOffsetX) * this.mapTileScaleX : this.displayOriginX,
+            y: tile ? (tile.y + this.mapAlignOffsetY) * this.mapTileScaleY : this.displayOriginY
         };
         var xSpan = (this.minimap ? 250 : 500)/this.scaleX;
         var ySpan = (this.minimap ? 70 : 270)/this.scaleY; // 190
@@ -392,6 +400,13 @@ var WorldMap = new Phaser.Class({
 
     applyFogOfWar: function(){
         if(!Engine.config.fogOfWar) return;
+        // Graceful fallback: if pipeline APIs are unavailable, skip FoW shader
+        var game = Engine.getGameInstance();
+        if(!game || !game.renderer || !game.renderer.addPipeline || !Phaser.Renderer ||
+            !Phaser.Renderer.WebGL || !Phaser.Renderer.WebGL.Pipelines ||
+            !Phaser.Renderer.WebGL.Pipelines.TextureTintPipeline){
+            return;
+        }
         // Maps rects to one single flat list of top-left and bottom-right coordinates,
         // for use by the shader
         var rects = [];
@@ -402,11 +417,15 @@ var WorldMap = new Phaser.Class({
             rects.push((rect.y+rect.height)/(this.height*this.scaleY));
         },this);
 
-        var game = Engine.getGameInstance();
-        var customPipeline = game.renderer.addPipeline('FoW'+fowID, new FoWPipeline(game,rects.length));
-        customPipeline.setFloat1v('rects', rects);
-
-        this.setPipeline('FoW'+fowID++); // ugly hack
+        try {
+            var customPipeline = game.renderer.addPipeline('FoW'+fowID, new FoWPipeline(game,rects.length));
+            customPipeline.setFloat1v('rects', rects);
+            this.setPipeline('FoW'+fowID++); // ugly hack
+        } catch (e) {
+            // If shader compilation/pipeline creation fails, keep map usable without FoW effect.
+            console.warn('FoW shader disabled due to pipeline error:', e);
+            return;
+        }
 
         // Compute where to display polygon on screen, based on map location on screen
         /*path = path.map(function(pt){
@@ -424,14 +443,19 @@ var WorldMap = new Phaser.Class({
     display: function(){
         if(!this.minimap && this.scaleX > 0.5) this.zoomOut();
         if(!this.minimap && this.scaleX < 0.5) this.zoomIn();
+        // Deterministic cleanup before each draw cycle to prevent stale dashes/pins.
+        this.hidePins();
+        this.dash.forEach(function(d){
+            d.setVisible(false);
+        });
         this.centerMap(Engine.player.getTilePosition());
         // this.setInputArea();
         this.computeDragLimits();
         this.displayed = true;
         if(!this.minimap){
             this.applyFogOfWar();
-            this.displayBorders(Engine.player.frontier,0xff0000);
-            this.displayBorders(Engine.player.regions,0x57360a);
+            // this.displayBorders(Engine.player.frontier,0xff0000);
+            // this.displayBorders(Engine.player.regions,0x57360a);
             this.displayToponyms();
         }
 
@@ -458,6 +482,7 @@ var WorldMap = new Phaser.Class({
     },
 
     displayToponyms: function(){
+        if(!this.showToponyms) return;
         this.toponyms.forEach(function(t){
             t.position();
             // t.display();
@@ -470,14 +495,15 @@ var WorldMap = new Phaser.Class({
         this.positionCross.setDepth(this.positionCross.depth+1);
         Engine.player.buildingMarkers.forEach(function(data){
             var frame;
-            if(data.civ){
+            if(data.civ && !data.initialBuilding){
                 frame = 'bldciv';
             }else{
                 frame = (data.owner == Engine.player.id ? 'bld2own' : 'bld2');
             }
             this.addPin(data.x,data.y,
                 buildingsData[data.type].name,
-                frame
+                frame,
+                data.initialBuilding
             );
         },this);
         Engine.player.resourceMarkers.forEach(function(data){
@@ -526,6 +552,10 @@ var WorldMap = new Phaser.Class({
         this.displayedDash.forEach(function(p){
             p.setVisible(false);
         });
+        // Hard reset: ensure no stale border lines remain visible after panel closes.
+        this.dash.forEach(function(d){
+            d.setVisible(false);
+        });
         this.hidePins();
         this.toponyms.forEach(function(t){
             t.hide();
@@ -554,7 +584,10 @@ var MapMarker = new Phaser.Class({
             if(this.parentMap.minimap){
                 this.setVisible(true);
             }else{
-                if(this.alwaysOn) this.setVisible(true);
+                if(this.alwaysOn) {
+                    this.setVisible(true);
+                    return;
+                }
                 var offset = this.markerType == 'pin' ? 40 : 50;
                 for(var i = 0; i < Engine.player.FoW.length; i++){
                     var rect = Engine.player.FoW[i];

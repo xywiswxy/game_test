@@ -1,37 +1,47 @@
 {
   "0":{
     "buildings": [
-      {"x":393,"y":590},
-      {"x":398,"y":592},
-      {"x":386,"y":590},
-      {"x":385,"y":596}
+      {"x":151,"y":323, "type": 10, "initialBuilding": true, "initialRole": "initial_hall"},
+      {"x":134,"y":241, "type": 11, "initialBuilding": true, "initialRole": "initial_taskhouse"},
+      {"x":55,"y":281, "type": 11, "initialBuilding": true, "initialRole": "initial_taskhouse"},
+      {"x":197,"y":178, "type": 3, "initialBuilding": true, "initialRole": "initial_workshop_global"},
+      {"x":205,"y":128, "type": 4, "initialBuilding": true, "initialRole": "initial_shop_global"},
+      {"x":162,"y":111, "type": 12, "initialBuilding": true, "initialRole": "initial_rest_shack"},
+      {"x":104,"y":260, "type": 12, "initialBuilding": true, "initialRole": "initial_rest_shack"}
     ],
-    "center": {"x":390,"y":591}
+    "center": {"x":151,"y":323}
   },
   "1":{
     "buildings": [
-      {"x":282,"y":736},
-      {"x":308,"y":739},
-      {"x":301,"y":744},
-      {"x":298,"y":738}
+      {"x":350,"y":138, "type": 2},
+      {"x":351,"y":146, "type": 2},
+      {"x":347,"y":151, "type": 1}
     ],
-    "center": {"x":297,"y":739}
+    "center": {"x":356,"y":146}
   },
   "2":{
     "buildings": [
-      {"x":1048,"y":115},
-      {"x":1045,"y":126},
-      {"x":1056,"y":120},
-      {"x":1051,"y":126}
+      {"x":338,"y":252, "type": 2},
+      {"x":343,"y":251, "type": 2},
+      {"x":328,"y":286, "type": 1}
     ],
-    "center": {"x":1050,"y":121}
+    "center": {"x":343,"y":268}
   },
   "3":{
     "buildings": [
-      {"x":824,"y":194},
-      {"x":814,"y":204},
-      {"x":812,"y":190}
+      {"x":190,"y":382, "type": 2},
+      {"x":230,"y":382, "type": 2},
+      {"x":210,"y":372, "type": 2},
+      {"x":204,"y":390, "type": 1}
     ],
-    "center": {"x":824,"y":194}
+    "center": {"x":208,"y":382}
+  },
+  "4":{
+    "buildings": [
+      {"x":270,"y":382, "type": 2},
+      {"x":303,"y":380, "type": 2},
+      {"x":286,"y":390, "type": 1}
+    ],
+    "center": {"x":286,"y":382}
   }
 }

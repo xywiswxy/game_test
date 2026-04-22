@@ -11,7 +11,29 @@ var BattleManager = {
     countdown: -1,
     orderBoxes: [],
     actionTaken: false,
-    isPlayerTurn: false
+    isPlayerTurn: false,
+    actionLockTimer: null,
+    actionLockTimeoutMs: 2600
+};
+
+BattleManager.clearActionLock = function(){
+    if(BattleManager.actionLockTimer){
+        clearTimeout(BattleManager.actionLockTimer);
+        BattleManager.actionLockTimer = null;
+    }
+};
+
+BattleManager.lockActionInput = function(){
+    BattleManager.actionTaken = true;
+    BattleManager.clearActionLock();
+    BattleManager.actionLockTimer = setTimeout(function(){
+        BattleManager.actionLockTimer = null;
+        // Fallback unlock for packet loss/network jitter so player won't stay stuck forever.
+        if(!BattleManager.inBattle || !BattleManager.isPlayerTurn || !BattleManager.actionTaken) return;
+        BattleManager.actionTaken = false;
+        UI.manageCursor(0,'sticky');
+        console.warn('[Battle] action input unlocked by timeout fallback');
+    }, BattleManager.actionLockTimeoutMs);
 };
 
 BattleManager.handleFightStatus = function(status){
@@ -25,6 +47,9 @@ BattleManager.handleFightStatus = function(status){
 BattleManager.startFight = function(){
     console.log('Starting fight');
     BattleManager.inBattle = true;
+    BattleManager.clearActionLock();
+    BattleManager.actionTaken = false;
+    BattleManager.isPlayerTurn = false;
     if(Engine.currentMenu) Engine.currentMenu.hide();
 
     Engine.tweenFighText();
@@ -56,6 +81,7 @@ BattleManager.getFighter = function(id,debug){
 
 BattleManager.updateBattle = function(battleData){
     if(!BattleManager.inBattle) return;
+    BattleManager.clearActionLock();
 
    /* var timerPanel = Engine.currentMenu.panels['timer'];
     var timer = timerPanel.bar;
@@ -150,12 +176,12 @@ BattleManager.canTakeAction = function(){
 };
 
 BattleManager.resetTurn = function(){
+    BattleManager.clearActionLock();
     BattleManager.actionTaken = false;
 };
 
 BattleManager.processBombClick = function(tile){
     Engine.requestBomb(tile.tx,tile.ty);
-    BattleManager.actionTaken = true;
     Engine.stickyCursor = false;
 };
 
@@ -169,7 +195,7 @@ BattleManager.processTileClick = function(tile,pointer){
 
     if(!tile.inRange) return;
     Engine.moveToClick(pointer);
-    BattleManager.actionTaken = true;
+    BattleManager.lockActionInput();
 };
 
 BattleManager.processEntityClick = function(target){
@@ -180,7 +206,6 @@ BattleManager.processEntityClick = function(target){
     //if(target.dead) return;
     if(target.isDisabled()) return;
     Engine.requestBattleAttack(target);
-    BattleManager.actionTaken = true;
 };
 
 BattleManager.processInventoryClick = function(){
@@ -189,7 +214,7 @@ BattleManager.processInventoryClick = function(){
         return;
     }
     Client.sendUse(this.itemID,'belt'); // "this" has been bound to the clicked item
-    BattleManager.actionTaken = true;
+    BattleManager.lockActionInput();
     // BattleManager.actionTaken = Engine.inventoryClick.call(this); // "this" has been bound to the clicked item
 };
 
@@ -210,7 +235,10 @@ BattleManager.onDeath = function(){
 BattleManager.endFight = function(){
     //UI.setCursor();
     UI.manageCursor(0,'sticky'); // remove sticky, if any
+    BattleManager.clearActionLock();
     BattleManager.inBattle = false;
+    BattleManager.actionTaken = false;
+    BattleManager.isPlayerTurn = false;
     Engine.menus.battle.hide();
     BattleManager.cleanOrderBoxes();
     if(Engine.dead) {

@@ -25,7 +25,13 @@ var NPC = new Phaser.Class({
 
         for(var field in callbacks){
             if(!callbacks.hasOwnProperty(field)) continue;
-            if(field in data) callbacks[field].call(this,data[field]);
+            if(field in data) {
+                if (callbacks[field]) {
+                    callbacks[field].call(this,data[field]);
+                } else {
+                    console.warn('Callback undefined for field:', field, 'in NPC');
+                }
+            }
         }
         this.manageOrientationPin();
     },

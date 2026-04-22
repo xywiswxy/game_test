@@ -34,6 +34,8 @@ import Menu from './Menu'
 import menuIcon from './menuIcon';
 import MiniMap from './MiniMap'
 import MissionsPanel from './MissionsPanel'
+import MissionPanel from './MissionPanel'
+import NamePanel from './NamePanel'
 import Panel from './Panel'
 import Pathfinder from '../shared/Pathfinder'
 import PFUtils from '../shared/PFUtils'
@@ -95,6 +97,7 @@ var Engine = {
 Engine.preload = function() {
     Engine.useTilemaps = false;
 
+    this.load.json('tileset_data', 'assets/tilesets/tileset.json');
     this.load.atlas('tileset', 'assets/tilesets/tileset.png', 'assets/tilesets/tileset.json');
     this.load.atlas('tileset_wh', 'assets/tilesets/tileset_wh.png', 'assets/tilesets/tileset.json');
 
@@ -131,7 +134,7 @@ Engine.preload = function() {
     this.load.spritesheet('explosion', 'assets/sprites/explosion.png',{frameWidth:100,frameHeight:100});
 
     // Buildings
-    this.load.atlas('buildings_sprites', 'assets/sprites/buildings.png', 'assets/sprites/buildings.json');
+    this.load.atlas('buildings_sprites', 'assets/sprites/buildings2OK.png', 'assets/sprites/buildings.json');
 
     // Icons
     this.load.atlas('mapicons', 'assets/sprites/mapicons.png', 'assets/sprites/mapicons.json');
@@ -262,16 +265,16 @@ Pool.prototype.recycle = function(element){
 };
 
 Engine.create = function(){
-    Engine.scene = this.scene.scene;
+    Engine.scene = this;
 
     var masterData = Boot.masterData;
     World.readMasterData(masterData);
     Engine.mapDataLocation = Boot.mapDataLocation;
 
     Engine.tilesetData = {};
-    Engine.tilesetData.atlas = Engine.scene.cache.json.get('tileset').frames;
-    Engine.tilesetData.config = Engine.scene.cache.json.get('tileset').config;
-    Engine.tilesetData.shorthands = Engine.scene.cache.json.get('tileset').shorthands;
+    Engine.tilesetData.atlas = Engine.scene.cache.json.get('tileset_data').frames;
+    Engine.tilesetData.config = Engine.scene.cache.json.get('tileset_data').config;
+    Engine.tilesetData.shorthands = Engine.scene.cache.json.get('tileset_data').shorthands;
 
     Engine.chunks = {}; // holds references to the containers containing the chunks
     Engine.displayedChunks = [];
@@ -316,7 +319,12 @@ Engine.create = function(){
     Engine.qtQuads = []; // for debugging
 
     Engine.camera = Engine.scene.cameras.main;
-    Engine.camera.setBounds(0,0,Engine.worldWidth*Engine.tileWidth,Engine.worldHeight*Engine.tileHeight);
+    console.log('Engine.create: camera set up. World size: ', World.worldWidth, 'x', World.worldHeight);
+    if (World.worldWidth && World.worldHeight) {
+        Engine.camera.setBounds(0,0,World.worldWidth*Engine.tileWidth,World.worldHeight*Engine.tileHeight);
+    } else {
+        console.error('Engine.create: World dimensions are not initialized!');
+    }
 
     Engine.createMarker();
     Engine.createAnimations();
@@ -418,19 +426,44 @@ Engine.initWorld = function(data){
     //Engine.animalUpdates = new ListMap(); // debug purpose, remove
     Engine.firstSelfUpdate = true;
 
-    console.log(data);
-    Engine.addHero(data);
-    Engine.playerIsInitialized = true;
-    Engine.updateEnvironment();
+    console.log('[DEBUG] Engine.initWorld called with data:', data);
+    if (!data) {
+        console.error('[DEBUG] Engine.initWorld: Received null or undefined data from server!');
+        return;
+    }
+    if (!data.player) {
+        console.error('[DEBUG] Engine.initWorld: data.player is missing!', data);
+        return;
+    }
+    try {
+        console.log('[DEBUG] Engine.initWorld: initializing player at (', data.player.x, ',', data.player.y, ') region:', data.player.region);
+        Engine.addHero(data.player);
+        Engine.playerIsInitialized = true;
+        
+        console.log('[DEBUG] Engine.initWorld: updating environment...');
+        Engine.updateEnvironment();
 
-    Engine.makeUI();
-    Engine.toggleCamLock();
+        console.log('[DEBUG] Engine.initWorld: making UI...');
+        Engine.makeUI();
+        
+        console.log('[DEBUG] Engine.initWorld: toggling camera lock...');
+        Engine.toggleCamLock();
 
-    Engine.setlCapsule.setText(regionsData[data.region].name);
+        if (data.player && regionsData[data.player.region]) {
+            console.log('[DEBUG] Engine.initWorld: setting region display to', regionsData[data.player.region].name);
+            Engine.setlCapsule.setText(regionsData[data.player.region].name);
+        } else {
+            console.warn('[DEBUG] Engine.initWorld: Unknown or missing region ID in data.player.region:', data.player ? data.player.region : 'undefined');
+        }
 
-    Client.emptyQueue(); // Process the queue of packets from the server that had to wait while the client was initializing
-    Engine.showMarker();
-    if(Engine.miniMap) Engine.miniMap.display();
+        Client.emptyQueue(); // Process the queue of packets from the server that had to wait while the client was initializing
+        Engine.showMarker();
+        if(Engine.miniMap) Engine.miniMap.display();
+        
+        console.log('[DEBUG] Engine.initWorld: world initialization complete.');
+    } catch (e) {
+        console.error('[DEBUG] Engine.initWorld: Critical error during world initialization:', e);
+    }
 
     if(Client.isNewPlayer() && !Client.tutorial) {
         var w = 480;
@@ -634,11 +667,62 @@ Engine.createAnimation = function(key,texture,start,end,rate,loop,revert){
 
 Engine.toggleChatBar = function(){
     if(Engine.inMenu && !BattleManager.inBattle) return;
+    if(!Engine.chatBar || !Engine.chatBar.toggle) return;
     Engine.chatBar.toggle();
     if(Engine.chatBar.displayed){
         Engine.scene.input.keyboard.disableGlobalCapture();
     }else{
         Engine.scene.input.keyboard.enableGlobalCapture();
+    }
+};
+
+Engine.openRenamePanel = function(){
+    if(!Engine.renamePanel || !Engine.player) return;
+    Engine.renamePanel.input.value = (Engine.player.name || '').substring(0,20);
+    Engine.renamePanelStatus.setText('点击确认提交昵称修改（最多2次）');
+    Engine.renamePanel.display();
+};
+
+Engine.closeRenamePanel = function(){
+    if(!Engine.renamePanel) return;
+    Engine.renamePanel.hide();
+};
+
+Engine.submitRename = function(){
+    if(!Engine.renamePanel || !Engine.renamePanel.input) return;
+    var next = String(Engine.renamePanel.input.value || '').trim().substring(0,20);
+    if(!next){
+        Engine.renamePanelStatus.setText('昵称不能为空');
+        return;
+    }
+    Engine.renamePanelStatus.setText('提交中...');
+    Client.renameCharacter(next);
+};
+
+Engine.requestLogout = function(){
+    if(!Engine.renamePanelStatus) {
+        Client.logout();
+        return;
+    }
+    var now = Date.now();
+    if(!Engine.logoutConfirmUntil || now > Engine.logoutConfirmUntil){
+        Engine.logoutConfirmUntil = now + 3000;
+        Engine.renamePanelStatus.setText('再次点击“退出登录”以确认（3秒内）');
+        return;
+    }
+    Engine.logoutConfirmUntil = 0;
+    Engine.renamePanelStatus.setText('正在退出...');
+    Client.logout();
+};
+
+Engine.onRenameResult = function(data){
+    if(!data) return;
+    if(!Engine.renamePanelStatus) return;
+    Engine.renamePanelStatus.setText(data.msg || (data.success ? '修改成功' : '修改失败'));
+    if(data.success){
+        Engine.scene.time.delayedCall(450, function(){
+            Engine.closeRenamePanel();
+        });
     }
 };
 
@@ -650,9 +734,6 @@ Engine.updateAllOrientationPins = function(){
     Engine.orientationPins.forEach(function(p){
         p.hide();
     });
-    Engine.entityManager.displayLists['animal'].forEach(function(aid){
-        Engine.animals[aid].manageOrientationPin();
-    });
     Engine.entityManager.displayLists['civ'].forEach(function(cid){
         Engine.civs[cid].manageOrientationPin();
     });
@@ -662,9 +743,6 @@ Engine.updateAllOrientationPins = function(){
         'right': {},
         'bottom': {}
     };*/
-    Engine.entityManager.displayLists['item'].forEach(function(iid){
-        Engine.items[iid].manageOrientationPin();
-    });
     // Engine.pruneOrientationPins();
     Engine.entityManager.displayLists['player'].forEach(function(pid){
         Engine.players[pid].manageOrientationPin();
@@ -754,7 +832,7 @@ Engine.makeDummyUI = function(){
     x += t.width+10;
     dummyText(x,0,'Famine!',14,true);
 
-    t = dummyText(sceneW/2,16,'New Beginning',16);
+    t = dummyText(sceneW/2,16,'第六周 平台经济',16);
     dummyImage(t.x - t.width/2 - 10,16,'bell');
     dummyText(sceneW/2+60,25,'Lvl 3',14);
 
@@ -810,17 +888,25 @@ Engine.toggleMenuIcons = function(){
         i.toggle();
     });
 };
+Engine.setMenuIconsExpanded = function(expanded){
+    Engine.menuIcons.forEach(function(i){
+        if(i.setExpanded) i.setExpanded(expanded, true);
+        else if(expanded) i.display();
+        else i.hide();
+    });
+};
 
 Engine.hideHUD = function(){
     if(Engine.miniMap) Engine.miniMap.hide();
     Engine.setlCapsule.hide();
-    Engine.toggleMenuIcons();
+    Engine.setMenuIconsExpanded(false);
 };
 
 Engine.displayHUD = function(){
     if(Engine.miniMap)  Engine.miniMap.display();
     Engine.setlCapsule.display();
-    Engine.toggleMenuIcons();
+    // Deterministic reset to collapsed state when leaving any menu.
+    Engine.setMenuIconsExpanded(true);
 };
 
 Engine.hideCapsules = function(){
@@ -876,13 +962,19 @@ Engine.makeUI = function(){
     var y = 19;
     Engine.faceHolder = UI.scene.add.sprite(x,y,'UI','facebg').setScrollFactor(0).setDepth(2);
     Engine.face = UI.scene.add.sprite(x,y,'faces',0).setScrollFactor(0).setDepth(3);
+    Engine.faceHolder.setInteractive();
+    Engine.faceHolder.on('pointerup', function(){
+        Engine.openRenamePanel();
+    });
 
     Engine.lifeCapsule = new Capsule(UI.scene,37,3,'UI','heart');
-    Engine.lifeCapsule.setHoverText(UI.tooltip,'Vitality',UI.textsData['health_help']);
+    Engine.lifeCapsule.setHoverText(UI.tooltip,'生命值',UI.textsData['life_help'] || '角色当前生命值。');
     Engine.lifeCapsule.removeLeft();
     Engine.lifeCapsule.display();
     Engine.lifeCapsule.update = function(){
-        this.setText(Engine.player.getStatValue('hp')+'/'+Engine.player.getStatValue('hpmax'));
+        var hp = (Engine.player && Engine.player.getStatValue) ? Engine.player.getStatValue('hp') : 0;
+        var hpmax = (Engine.player && Engine.player.getStatValue) ? Engine.player.getStatValue('hpmax') : 0;
+        this.setText(hp + '/' + hpmax);
     };
 
     Engine.goldCapsule = new Capsule(UI.scene,152,3,'UI','gold');
@@ -894,7 +986,7 @@ Engine.makeUI = function(){
     Engine.goldCapsule.update();
 
     Engine.bagCapsule = new Capsule(UI.scene,228,3,'UI','smallpack');
-    Engine.bagCapsule.setHoverText(UI.tooltip,'Backpack',UI.textsData['backpack_help']);
+    Engine.bagCapsule.setHoverText(UI.tooltip,'背包',UI.textsData['backpack_help'] || '背包容量。');
     Engine.bagCapsule.display();
     Engine.bagCapsule.update = function(){
         this.setText(Engine.player.inventory.size+'/'+Engine.player.inventory.maxSize);
@@ -902,17 +994,17 @@ Engine.makeUI = function(){
     Engine.bagCapsule.update();
 
     Engine.vigorCapsule = new Capsule(UI.scene,50,30,'UI','goldenheart');
-    Engine.vigorCapsule.setHoverText(UI.tooltip,'Vigor',UI.textsData['vigor_help']);
+    Engine.vigorCapsule.setHoverText(UI.tooltip,'体力',UI.textsData['vigor_help'] || '角色当前体力值。');
     Engine.vigorCapsule.display();
     Engine.vigorCapsule.update = function(){
-        this.setText(Engine.player.getStatValue('vigor')+'%');
+        this.setText(Engine.player.getStatValue('vigor') + '%');
     };
 
     Engine.foodCapsule = new Capsule(UI.scene,140,30,'UI','bread');
-    Engine.foodCapsule.setHoverText(UI.tooltip,'Food',UI.textsData['food_help']);
+    Engine.foodCapsule.setHoverText(UI.tooltip,'饱腹',UI.textsData['food_help'] || '角色当前饱腹值。');
     Engine.foodCapsule.display();
     Engine.foodCapsule.update = function(){
-        this.setText(Engine.player.getStatValue('food')+'%');
+        this.setText(Engine.player.getStatValue('food') + '%');
     };
 
     Engine.capsules = {
@@ -940,6 +1032,14 @@ Engine.makeUI = function(){
     Engine.repairAction.addButton(300-16,-8,'red','close',Engine.repairAction.hide.bind(Engine.repairAction),'Close');
     Engine.repairAction.moveUp(2);
 
+    Engine.renamePanel = new NamePanel(352, 145, 320, 220, '修改昵称');
+    Engine.renamePanel.addText(10, 20, '输入新昵称（最多20字符）');
+    Engine.renamePanelStatus = Engine.renamePanel.addText(10, 115, '点击确认提交昵称修改（最多2次）');
+    Engine.renamePanel.addBigButton('确认', Engine.submitRename, -50, 0);
+    Engine.renamePanel.addBigButton('退出登录', Engine.requestLogout, 50, 0);
+    Engine.renamePanel.addButton(320-16,-8,'red','close',Engine.closeRenamePanel,'关闭');
+    Engine.renamePanel.moveUp(35);
+
     Engine.menus = {
         'battle': Engine.makeBattleMenu(),
         'build': Engine.makeBuildMenu(),
@@ -954,6 +1054,7 @@ Engine.makeUI = function(){
         'respawn': Engine.makeRespawnMenu(),
         'rest': Engine.makeRestMenu(),
         'trade': Engine.makeTradeMenu(),
+        'homework': Engine.makeHomeworkMenu(),
         'wip': Engine.makeWipMenu()
     };
 
@@ -963,7 +1064,11 @@ Engine.makeUI = function(){
     Engine.addMenu(922,150,'menu_backpack',Engine.menus.inventory,815,73);
     Engine.addMenu(884,130,'menu_dude',Engine.menus.character,775,73);
     Engine.addMenu(863,95,'menu_flag',Engine.menus.missions,735,73);
-    Engine.addMenu(20,60,'shovel',Engine.menus.build,-100,60);
+    if ((Engine.player.role || 'student') !== 'student') {
+        Engine.addMenu(20,60,'shovel',Engine.menus.build,-100,60);
+    }
+    // Keep quick menu collapsed by default and after menu transitions.
+    Engine.setMenuIconsExpanded(true);
 
     Engine.makeBattleUI();
 
@@ -1000,6 +1105,67 @@ Engine.makeBattleUI = function(){
     Engine.fightText.setScrollFactor(0);
     Engine.fightText.setDepth(3);
     Engine.fightText.setVisible(false);
+};
+
+Engine.hideKnowledgePopup = function(openInventory){
+    if(!Engine.knowledgePopupPanel) return;
+    if(Engine.knowledgePopupMask) Engine.knowledgePopupMask.setVisible(false);
+    Engine.knowledgePopupPanel.hide();
+    if(Engine.knowledgePopupButton) Engine.knowledgePopupButton.hide();
+    if(openInventory && Engine.menus && Engine.menus.inventory) Engine.menus.inventory.display();
+};
+
+Engine.showKnowledgePopup = function(data){
+    var w = Engine.getGameConfig().width;
+    var h = Engine.getGameConfig().height;
+    var panelW = 640;
+    var panelH = 300;
+    var panelX = (w-panelW)/2;
+    var panelY = (h-panelH)/2;
+    if(!Engine.knowledgePopupMask){
+        Engine.knowledgePopupMask = UI.scene.add.rectangle(panelX,panelY,panelW,panelH,0x000000,0.45);
+        Engine.knowledgePopupMask.setOrigin(0,0);
+        Engine.knowledgePopupMask.setScrollFactor(0);
+        Engine.knowledgePopupMask.setDepth(40);
+        Engine.knowledgePopupMask.setVisible(false);
+    }
+    if(!Engine.knowledgePopupPanel){
+        Engine.knowledgePopupPanel = new InfoPanel(panelX,panelY,panelW,panelH,'学习到知识');
+        Engine.knowledgePopupPanel.setWrap(40);
+        Engine.knowledgePopupItemTitle = Engine.knowledgePopupPanel.addText(24,60,'', '#ffe066', 30, 'Arial');
+        Engine.knowledgePopupContent = Engine.knowledgePopupPanel.addText(24,110,'', '#ffffff', 20, 'Arial');
+        Engine.knowledgePopupXP = Engine.knowledgePopupPanel.addText(24,220,'', '#9ef7a2', 24, 'Arial');
+        Engine.knowledgePopupPanel.moveUp(45);
+        Engine.knowledgePopupButton = new BigButton(w/2, panelY + 265, '确认', function(){
+            Engine.hideKnowledgePopup(false);
+        }, true);
+        Engine.knowledgePopupButton.moveUp(50);
+    }
+    var nameMap = {
+        26: '石头',
+        30: '羽毛',
+        7: '木头'
+    };
+    var notifText = (data && data.content) ? data.content : '';
+    if(!notifText && Engine.player && Array.isArray(Engine.player.history)){
+        for(var i = 0; i < Engine.player.history.length; i++){
+            var msg = Engine.player.history[i][1];
+            if(msg && msg.indexOf('学习到知识') > -1){
+                notifText = msg;
+                break;
+            }
+        }
+    }
+    var pickedName = nameMap[data && data.itemType] || '物品';
+    Engine.knowledgePopupItemTitle.setText('奇怪的' + pickedName);
+    Engine.knowledgePopupContent.setText(notifText || '学习到知识：暂无');
+    Engine.knowledgePopupXP.setText('经验值 +' + ((data && data.xp) ? data.xp : 1));
+    Engine.knowledgePopupPanel.setPosition(panelX, panelY);
+    Engine.knowledgePopupMask.x = panelX;
+    Engine.knowledgePopupMask.y = panelY;
+    Engine.knowledgePopupMask.setVisible(true);
+    Engine.knowledgePopupPanel.display();
+    Engine.knowledgePopupButton.display();
 };
 
 Engine.tweenFighText = function(){
@@ -1295,6 +1461,454 @@ Engine.makeConstructionMenu = function(){
     return constr;
 };
 
+Engine.makeHomeworkMenu = function(){
+    var menu = new Menu();
+    menu.setTitlePos(100);
+    menu.setExitPos(730);
+    var w = 500;
+    var x = (Engine.getGameConfig().width-w)/2;
+
+    var panel = menu.addPanel('main',new InfoPanel(x,150,w,300));
+    var txt = panel.addText(110,150,'打开作业看板（Homework Board）',null,20);
+    
+    var hwDiv = document.getElementById('homework-ui');
+    if (!hwDiv) {
+        if (!document.getElementById('homework-ui-style')) {
+            var style = document.createElement('style');
+            style.id = 'homework-ui-style';
+            style.innerHTML = `
+                #homework-ui{position:absolute;top:150px;left:50%;transform:translateX(-50%);min-width:540px;max-width:760px;max-height:70vh;overflow:auto;display:none;z-index:1000;background:rgba(241,228,201,0.96);color:#2a1f17;border:2px solid #6d4c2f;border-radius:10px;box-shadow:0 12px 28px rgba(0,0,0,0.45);padding:16px 18px;font-family:Georgia,"Times New Roman","Noto Serif SC",serif;}
+                #homework-ui h3,#homework-ui h4{margin:0 0 8px 0;color:#4a2f1c;}
+                #homework-ui .hw-block{border:1px solid rgba(77,53,33,0.45);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.28);margin-bottom:12px;}
+                #homework-ui .hw-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+                #homework-ui input[type=file]{color:#2a1f17;}
+                #homework-ui button{background:#6b4c33;color:#fff;border:none;border-radius:5px;padding:5px 10px;cursor:pointer;}
+                #homework-ui button:hover{background:#5a402b;}
+                #homework-ui a{color:#2c5d91;text-decoration:none;}
+                #homework-ui a:hover{text-decoration:underline;}
+                #homework-ui ul{margin:6px 0 0 0;padding-left:18px;}
+                #homework-ui #hw-status{margin-top:8px;font-size:12px;color:#2c5d91;}
+            `;
+            document.head.appendChild(style);
+        }
+        hwDiv = document.createElement('div');
+        hwDiv.id = 'homework-ui';
+        hwDiv.innerHTML = `
+            <h3>Homework Board</h3>
+            <div id="hw-teacher" class="hw-block" style="display:none;">
+                <h4>教师端：发布/更新作业</h4>
+                <div class="hw-row">
+                    <input type="file" id="hw-file" />
+                    <button id="hw-upload">上传并更新</button>
+                </div>
+                <div style="margin-top:10px;">
+                    <h4>作业发布信息</h4>
+                    <div class="hw-row" style="margin-bottom:6px;">
+                        <input id="hw-due" type="datetime-local" />
+                        <input id="hw-reward" type="text" placeholder="奖励（如：金币+50）" />
+                        <select id="hw-kind">
+                            <option value="required">必做</option>
+                            <option value="optional">选做</option>
+                        </select>
+                    </div>
+                    <textarea id="hw-note-input" style="width:100%;min-height:90px;resize:vertical;"></textarea>
+                    <div class="hw-row" style="margin-top:6px;">
+                        <button id="hw-note-save">保存说明</button>
+                        <button id="hw-publish">发布作业</button>
+                    </div>
+                </div>
+            </div>
+            <div id="hw-student" class="hw-block" style="display:none;">
+                <h4>最近一次作业</h4>
+                <div id="hw-latest" style="white-space:pre-wrap;line-height:1.5;min-height:60px;opacity:0.95;margin-bottom:10px;"></div>
+                <h4>附件列表</h4>
+                <ul id="hw-list" style="margin-bottom: 12px;"></ul>
+                <h4>作业说明</h4>
+                <div id="hw-note-view" style="white-space:pre-wrap;line-height:1.5;min-height:40px;opacity:0.9;margin-bottom:10px;"></div>
+                <h4>学生提交</h4>
+                <div class="hw-row" style="margin-bottom:6px;">
+                    <select id="hw-existing-file" style="min-width:260px;"></select>
+                    <button id="hw-existing-submit">提交已上传文件</button>
+                </div>
+                <div class="hw-row">
+                    <input type="file" id="hw-student-file" />
+                    <button id="hw-student-upload">上传作业</button>
+                </div>
+            </div>
+            <div id="hw-status"></div>
+        `;
+        document.body.appendChild(hwDiv);
+
+        // Make it work in the DOM
+        (function() {
+            var HOMEWORK_PLAYER = '__homework_board__';
+            var statusEl = document.getElementById('hw-status');
+            var setStatus = function(msg, isError){
+                statusEl.style.color = isError ? '#ff9d9d' : '#b8e1ff';
+                statusEl.innerText = msg || '';
+            };
+            var getTargetBucket = function() {
+                var buildingType = Engine.currentBuiling ? Engine.currentBuiling.buildingType : null;
+                if (buildingType == 11) return '__teacher_hw__';
+                if (buildingType == 10) return '__student_hw__';
+                return '__homework_board__';
+            };
+
+            var refreshHomeworkList = function(){
+                var bucket = getTargetBucket();
+                fetch('/fs/list/' + encodeURIComponent(bucket))
+                    .then(function(r){ return r.json(); })
+                    .then(function(listResp){
+                        var files = listResp.files || [];
+                        var list = document.getElementById('hw-list');
+                        list.innerHTML = '';
+                        if (!files.length) {
+                            list.innerHTML = '<li style="opacity:0.75;">暂无作业文件</li>';
+                            return;
+                        }
+                        files.forEach(function(f){
+                            var li = document.createElement('li');
+                            var sizeKb = ((f.size || 0) / 1024).toFixed(1);
+                            li.innerHTML = '<a href="/fs/download/' + f.id + '" style="color:lightblue;" target="_blank">' + f.name + '</a> <span style="opacity:0.7;">(' + sizeKb + ' KB)</span>';
+                            list.appendChild(li);
+                        });
+                    })
+                    .catch(function(err){
+                        setStatus('读取作业列表失败：' + err.message, true);
+                    });
+            };
+            var formatTime = function(ts){
+                if (!ts) return '未设置';
+                var d = new Date(ts);
+                if (isNaN(d.getTime())) return String(ts);
+                return d.toLocaleString();
+            };
+            var refreshLatestHomework = function(){
+                fetch('/homework/latest?board=taskhouse')
+                    .then(function(r){ return r.json(); })
+                    .then(function(resp){
+                        var box = document.getElementById('hw-latest');
+                        if (!box) return;
+                        var a = resp && resp.assignment;
+                        if (!a) {
+                            box.innerText = '暂无已发布作业。';
+                            return;
+                        }
+                        var lines = [];
+                        lines.push('发布人：' + (a.publisher || 'teacher'));
+                        lines.push('发布时间：' + formatTime(a.publishedAt));
+                        lines.push('截止日期：' + formatTime(a.dueAt));
+                        lines.push('作业性质：' + ((a.kind === 'optional') ? '选做' : '必做'));
+                        lines.push('作业奖励：' + (a.reward || '未设置'));
+                        lines.push('内容：' + (a.content || ''));
+                        if (a.fileId && a.fileName) {
+                            lines.push('附件：' + a.fileName + '（见下方附件列表）');
+                        }
+                        box.innerText = lines.join('\n');
+                        var noteView = document.getElementById('hw-note-view');
+                        if (noteView) noteView.innerText = a.content || '暂无作业说明。';
+                    })
+                    .catch(function(err){
+                        setStatus('读取最近作业失败：' + err.message, true);
+                    });
+            };
+            var refreshHomeworkNote = function(){
+                var noteBucket = getTargetBucket() + '__note';
+                fetch('/fs/note/' + encodeURIComponent(noteBucket))
+                    .then(function(r){ return r.json(); })
+                    .then(function(resp){
+                        var note = (resp && resp.note) ? resp.note : '';
+                        var noteView = document.getElementById('hw-note-view');
+                        var noteInput = document.getElementById('hw-note-input');
+                        if (noteView) noteView.innerText = note || '暂无作业说明。';
+                        if (noteInput) noteInput.value = note || '';
+                    })
+                    .catch(function(err){
+                        setStatus('读取作业说明失败：' + err.message, true);
+                    });
+            };
+            var uploadHomeworkFile = function(inputId){
+                var input = document.getElementById(inputId);
+                var file = input.files[0];
+                if (!file) {
+                    setStatus('请先选择文件', true);
+                    return;
+                }
+                var fd = new FormData();
+                
+                // 给学生提交的作业加上名字前缀
+                if (inputId === 'hw-student-file') {
+                    var submitterName = (Engine.player && Engine.player.name) || (Client.userData && Client.userData.username) || 'student';
+                    file = new File([file], submitterName + "_" + file.name, {type: file.type});
+                }
+                
+                var bucket = getTargetBucket();
+                if (inputId === 'hw-student-file') {
+                    // Student direct submit should go to student homework bucket.
+                    bucket = '__student_hw__';
+                }
+                fd.append('document', file);
+                fd.append('playerName', bucket);
+                fd.append('board', 'taskhouse');
+                var studentName = (Engine.player && Engine.player.name) || (Client.userData && Client.userData.username) || '';
+                if (studentName) fd.append('studentName', studentName);
+                if (inputId === 'hw-file') {
+                    // Teacher uploads should update same-named assignment files.
+                    fd.append('overwrite', '1');
+                }
+                setStatus('上传中...');
+                fetch('/fs/upload', { method: 'POST', body: fd })
+                    .then(function(r){
+                        return r.text().then(function(text){
+                            var data = {};
+                            try {
+                                data = text ? JSON.parse(text) : {};
+                            } catch (e) {
+                                data = { success: false, error: text || ('HTTP ' + r.status) };
+                            }
+                            data._ok = r.ok;
+                            return data;
+                        });
+                    })
+                    .then(function(d){
+                        if (d && d.success && d._ok) {
+                            input.value = '';
+                            setStatus('上传成功：' + (d.filename || file.name));
+                            refreshHomeworkList();
+                            if (inputId === 'hw-student-file') {
+                                Client.socket.emit('homework-submitted');
+                            }
+                        } else {
+                            setStatus('上传失败：' + (d && d.error ? d.error : '未知错误'), true);
+                        }
+                    })
+                    .catch(function(err){
+                        setStatus('上传失败：' + err.message, true);
+                    });
+            };
+            var refreshStudentExistingFiles = function() {
+                var sel = document.getElementById('hw-existing-file');
+                var studentName = (Engine.player && Engine.player.name) || (Client.userData && Client.userData.username) || '';
+                if (!sel || !studentName) return;
+                fetch('/fs/list/' + encodeURIComponent(studentName))
+                    .then(function(r){ return r.json(); })
+                    .then(function(resp){
+                        var files = resp.files || [];
+                        sel.innerHTML = '';
+                        if (!files.length) {
+                            var opt = document.createElement('option');
+                            opt.value = '';
+                            opt.innerText = '暂无可选文件';
+                            sel.appendChild(opt);
+                            return;
+                        }
+                        files.forEach(function(f){
+                            var opt = document.createElement('option');
+                            opt.value = f.id;
+                            opt.innerText = f.name + ' (' + ((f.size || 0) / 1024).toFixed(1) + ' KB)';
+                            opt.dataset.name = f.name;
+                            sel.appendChild(opt);
+                        });
+                    })
+                    .catch(function(err){
+                        setStatus('读取个人文件失败：' + err.message, true);
+                    });
+            };
+            document.getElementById('hw-upload').onclick = function() {
+                uploadHomeworkFile('hw-file');
+            };
+            document.getElementById('hw-student-upload').onclick = function() {
+                uploadHomeworkFile('hw-student-file');
+            };
+            document.getElementById('hw-existing-submit').onclick = function() {
+                var studentName = (Engine.player && Engine.player.name) || (Client.userData && Client.userData.username) || '';
+                if (!studentName) {
+                    setStatus('未登录用户信息', true);
+                    return;
+                }
+                var sel = document.getElementById('hw-existing-file');
+                var fileId = sel ? sel.value : '';
+                if (!fileId) {
+                    setStatus('请先选择一个已上传文件', true);
+                    return;
+                }
+                setStatus('提交中...');
+                fetch('/homework/submit-existing', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        studentName: studentName,
+                        fileId: fileId,
+                        board: 'taskhouse'
+                    })
+                })
+                    .then(function(r){ return r.json(); })
+                    .then(function(resp){
+                        if (resp && resp.success) {
+                            setStatus('提交成功（已从个人文件提交）');
+                            Client.socket.emit('homework-submitted');
+                        } else {
+                            setStatus('提交失败：' + ((resp && resp.error) || '未知错误'), true);
+                        }
+                    })
+                    .catch(function(err){
+                        setStatus('提交失败：' + err.message, true);
+                    });
+            };
+            document.getElementById('hw-note-save').onclick = function() {
+                var noteBucket = getTargetBucket() + '__note';
+                var note = (document.getElementById('hw-note-input').value || '').trim();
+                setStatus('保存中...');
+                fetch('/fs/note/save', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ playerName: noteBucket, note: note })
+                })
+                    .then(function(r){ return r.json(); })
+                    .then(function(resp){
+                        if (resp && resp.success) {
+                            setStatus('作业说明已保存');
+                            refreshHomeworkNote();
+                        } else {
+                            setStatus('保存失败：' + ((resp && resp.error) || '未知错误'), true);
+                        }
+                    })
+                    .catch(function(err){
+                        setStatus('保存失败：' + err.message, true);
+                    });
+            };
+            document.getElementById('hw-publish').onclick = function() {
+                var dueAt = (document.getElementById('hw-due').value || '').trim();
+                var reward = (document.getElementById('hw-reward').value || '').trim();
+                var kind = (document.getElementById('hw-kind').value || 'required');
+                var content = (document.getElementById('hw-note-input').value || '').trim();
+                if (!content) {
+                    setStatus('请先填写作业内容', true);
+                    return;
+                }
+                var isTeacher = (Client.userData && Client.userData.role === 'teacher');
+                if (!isTeacher) {
+                    setStatus('仅教师可发布作业', true);
+                    return;
+                }
+                var fileInput = document.getElementById('hw-file');
+                var maybeFile = fileInput && fileInput.files ? fileInput.files[0] : null;
+                var publishWithFile = function(fileMeta){
+                    var payload = {
+                        role: 'teacher',
+                        publisher: (Client.userData && (Client.userData.nickname || Client.userData.username)) || 'teacher',
+                        dueAt: dueAt,
+                        content: content,
+                        reward: reward,
+                        kind: kind,
+                        board: 'taskhouse',
+                        fileId: fileMeta && fileMeta.fileId ? fileMeta.fileId : '',
+                        fileName: fileMeta && fileMeta.filename ? fileMeta.filename : ''
+                    };
+                    return fetch('/homework/publish', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    }).then(function(r){ return r.json(); });
+                };
+                var uploadPromise;
+                if (maybeFile) {
+                    var fd = new FormData();
+                    fd.append('document', maybeFile);
+                    fd.append('playerName', '__teacher_hw__');
+                    fd.append('overwrite', '1');
+                    setStatus('上传附件中...');
+                    uploadPromise = fetch('/fs/upload', { method: 'POST', body: fd })
+                        .then(function(r){ return r.json(); });
+                } else {
+                    uploadPromise = Promise.resolve({ success: true });
+                }
+                uploadPromise
+                    .then(function(u){
+                        if (!u || !u.success) throw new Error((u && u.error) || '附件上传失败');
+                        return publishWithFile(u);
+                    })
+                    .then(function(resp){
+                        if (resp && resp.success) {
+                            setStatus('作业发布成功');
+                            if (fileInput) fileInput.value = '';
+                            refreshLatestHomework();
+                            refreshHomeworkList();
+                        } else {
+                            setStatus('发布失败：' + ((resp && resp.error) || '未知错误'), true);
+                        }
+                    })
+                    .catch(function(err){
+                        setStatus('发布失败：' + err.message, true);
+                    });
+            };
+            hwDiv._refreshHomeworkList = refreshHomeworkList;
+            hwDiv._refreshHomeworkNote = refreshHomeworkNote;
+            hwDiv._refreshLatestHomework = refreshLatestHomework;
+            hwDiv._refreshStudentExistingFiles = refreshStudentExistingFiles;
+        })();
+    }
+
+    menu.addEvent('onOpen', function() {
+        hwDiv.style.display = 'block';
+        document.getElementById('hw-teacher').style.display = 'none';
+        document.getElementById('hw-student').style.display = 'none';
+        document.getElementById('hw-list').style.display = 'block';
+        document.getElementById('hw-student-file').style.display = 'inline';
+        document.getElementById('hw-student-upload').style.display = 'inline';
+        
+        var isTeacher = (Client.userData && Client.userData.role === 'teacher');
+        var buildingType = Engine.currentBuiling ? Engine.currentBuiling.buildingType : null;
+        
+        // 11 = 任务小屋, 10 = 中央大厅
+        if (buildingType == 11) { // 任务小屋
+            if (isTeacher) {
+                document.getElementById('hw-teacher').style.display = 'block'; // 老师发作业
+                document.getElementById('hw-student').style.display = 'block'; // 老师可以查看列表
+            } else {
+                document.getElementById('hw-student').style.display = 'block'; // 学生领作业（看列表）
+                document.getElementById('hw-student-file').style.display = 'inline';
+                document.getElementById('hw-student-upload').style.display = 'inline';
+                document.getElementById('hw-existing-file').style.display = 'inline';
+                document.getElementById('hw-existing-submit').style.display = 'inline';
+            }
+        } else if (buildingType == 10) { // 中央大厅
+            if (isTeacher) {
+                document.getElementById('hw-student').style.display = 'block'; // 老师看学生提交的作业
+                document.getElementById('hw-student-file').style.display = 'none';
+                document.getElementById('hw-student-upload').style.display = 'none';
+                document.getElementById('hw-existing-file').style.display = 'none';
+                document.getElementById('hw-existing-submit').style.display = 'none';
+            } else {
+                document.getElementById('hw-student').style.display = 'block'; // 学生交作业
+                document.getElementById('hw-student-file').style.display = 'inline';
+                document.getElementById('hw-student-upload').style.display = 'inline';
+                document.getElementById('hw-existing-file').style.display = 'inline';
+                document.getElementById('hw-existing-submit').style.display = 'inline';
+                document.getElementById('hw-list').style.display = 'none'; // 隐藏列表（只能上传）
+            }
+        }
+        
+        if (buildingType == 11 && !isTeacher) {
+            // Student in taskhouse only needs latest assignment first for faster opening.
+            if (hwDiv._refreshLatestHomework) hwDiv._refreshLatestHomework();
+            if (hwDiv._refreshHomeworkList) hwDiv._refreshHomeworkList();
+            if (hwDiv._refreshStudentExistingFiles) hwDiv._refreshStudentExistingFiles();
+            return;
+        }
+        if (hwDiv._refreshHomeworkList) hwDiv._refreshHomeworkList();
+        if (hwDiv._refreshHomeworkNote) hwDiv._refreshHomeworkNote();
+        if (hwDiv._refreshLatestHomework) hwDiv._refreshLatestHomework();
+        if (hwDiv._refreshStudentExistingFiles) hwDiv._refreshStudentExistingFiles();
+    });
+
+    menu.addEvent('onClose', function() {
+        hwDiv.style.display = 'none';
+    });
+
+    return menu;
+};
+
 Engine.makeWipMenu = function(){
     var menu = new Menu();
     menu.setTitlePos(100);
@@ -1399,41 +2013,569 @@ Engine.computeMissionActual = function(mission){
 };
 
 Engine.makeRegionsMenu = function(mapPanel){
-    var menu = new Menu('Regions');
-    menu.log = true;
-    menu.hidePinHover = true;
+    var menu = new Menu('任务');
+    menu.setTitlePos(100);
+    menu.setExitPos(730);
+    // Build a single DOM shell and switch layouts at runtime depending on role.
+    var cfg = Engine.getGameConfig();
+    var w = Math.min(1000, cfg.width - 20);
+    var x = (cfg.width - w)/2;
+    var panelTop = 20;
+    var panelH = Math.max(420, cfg.height - 40);
+    var fsTotalH = panelH - 110;
 
-    menu.addPanel('map',mapPanel);
-    var x = 10; // 500
-    var w = 270;
-    var status = menu.addPanel('status',new RegionStatusPanel(x,80,w,150,'region'));
-    status.addButton(w-30, 0, 'blue','help',null,'',UI.textsData['regionstatus_help'],'regionstatus_help');
-    w = 620;
-    x = (UI.getGameWidth()-w)/2;
-    var missions = menu.addPanel('missions', new MissionsPanel(x,200,w,350,'Missions'),true);
-    missions.addButton(w-16,-8,'red','close',missions.hide.bind(missions),'Close');
-    missions.addButton(w-40, 8, 'blue','help',null,'',UI.textsData['missions_help'],'missions_help');
-    status.moveUp(4);
-    missions.moveUp(4);
+    var panel = menu.addPanel('main',new InfoPanel(x,panelTop,w,panelH));
+    panel.addText(160,18,'文件中心',null,22);
+    var fsDiv = document.getElementById('filesystem-ui');
+    if (!fsDiv) {
+        fsDiv = document.createElement('div');
+        fsDiv.id = 'filesystem-ui';
+        fsDiv.style.position = 'absolute';
+        fsDiv.style.width = w - 80 + 'px';
+        fsDiv.style.height = fsTotalH + 'px';
+        fsDiv.style.background = 'rgba(0,0,0,0.65)';
+        fsDiv.style.border = '1px solid rgba(255,255,255,0.2)';
+        fsDiv.style.boxShadow = '0 0 10px rgba(0,0,0,0.6) inset';
+        fsDiv.style.color = 'white';
+        fsDiv.style.padding = '10px 12px';
+        fsDiv.style.display = 'none';
+        fsDiv.style.zIndex = '5';
+        fsDiv.style.overflow = 'auto';
+        fsDiv.style.fontFamily = 'belwe';
+        fsDiv.tabIndex = 0;
+        fsDiv.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                <div style="font-size:14px;">存储用量：<span id="fs-usage-text">-</span></div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <span style="font-size:12px;opacity:0.75;">请使用右上角红色 × 关闭</span>
+                </div>
+            </div>
+            <div style="display:flex;justify-content:flex-start;margin:2px 0 8px 0;">
+                <button id="fs-mode-toggle" style="padding:4px 10px;display:none;">切换到文件工具</button>
+            </div>
+            <div style="width:100%;height:6px;background:rgba(255,255,255,0.1);border-radius:3px;margin-bottom:8px;">
+                <div id="fs-usage-bar" style="height:6px;width:0%;background:#4caf50;border-radius:3px;"></div>
+            </div>
+            <div id="fs-mission-stats" style="margin:0 0 8px 0;border:1px solid rgba(255,255,255,0.15);border-radius:3px;padding:6px 8px;font-size:13px;line-height:1.5;opacity:0.95;"></div>
+            <div id="fs-student-layout" style="display:flex;gap:10px;height:430px;">
+                <div style="flex:1;display:flex;flex-direction:column;">
+                    <div style="font-size:13px;margin-bottom:4px;">快速笔记</div>
+                    <textarea id="fs-note" style="flex:1;resize:none;color:#111;background:#faf7e8;border:1px solid #c9b88f;padding:6px;border-radius:2px;font-family:belwe;"></textarea>
+                    <div style="margin-top:6px;display:flex;gap:8px;justify-content:flex-end;">
+                        <button id="fs-save" style="padding:4px 10px;">保存笔记</button>
+                    </div>
+                </div>
+                <div style="flex:1;display:flex;flex-direction:column;">
+                    <div style="font-size:13px;margin-bottom:4px;">我的文件</div>
+                    <div id="fs-list" style="flex:1;overflow:auto;border:1px solid rgba(255,255,255,0.15);padding:6px;border-radius:2px;"></div>
+                    <div style="font-size:13px;margin:8px 0 4px 0;">作业任务与批阅</div>
+                    <div id="fs-homework-list" style="max-height:120px;overflow:auto;border:1px solid rgba(255,255,255,0.15);padding:6px;border-radius:2px;"></div>
+                    <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;align-items:stretch;">
+                        <input id="fs-file" type="file" style="width:100%;height:30px;">
+                        <button id="fs-upload" style="height:30px;padding:0 10px;display:flex;align-items:center;justify-content:center;width:100%;cursor:pointer;background:#2e7d32;color:#fff;border:1px solid #1b5e20;border-radius:2px;font-family:belwe;" title="上传文件" aria-label="上传文件">上传文件</button>
+                    </div>
+                </div>
+            </div>
+            <div id="fs-teacher-layout" style="display:none;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 10px 0;">
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <div style="font-size:18px;letter-spacing:1px;">教师工作台</div>
+                        <button id="fs-teacher-tab-files" style="padding:6px 10px;">文件工具</button>
+                        <button id="fs-teacher-tab-review" style="padding:6px 10px;">批阅台</button>
+                        <button id="fs-teacher-tab-admin" style="padding:6px 10px;">账户管理</button>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <button id="fs-teacher-refresh" style="padding:6px 12px;">刷新</button>
+                        <button id="fs-teacher-export" style="padding:6px 12px;">打包下载</button>
+                    </div>
+                </div>
+                <div style="display:flex;gap:10px;">
+                    <div id="fs-teacher-review-col" style="flex:1.3;border:1px solid rgba(255,255,255,0.2);border-radius:4px;padding:10px;background:rgba(255,255,255,0.05);">
+                        <div style="font-size:14px;opacity:0.9;margin-bottom:8px;">学生提交列表（可滚动）</div>
+                        <div id="fs-teacher-submissions" style="height:430px;overflow:auto;border:1px solid rgba(255,255,255,0.15);padding:8px;border-radius:2px;"></div>
+                    </div>
+                    <div id="fs-teacher-admin-col" style="flex:1;border:1px solid rgba(255,255,255,0.2);border-radius:4px;padding:10px;background:rgba(255,255,255,0.05);">
+                        <div style="font-size:14px;opacity:0.9;margin-bottom:8px;">账号管理</div>
+                        <div style="display:flex;flex-direction:column;gap:6px;">
+                            <input id="fs-admin-username" type="text" placeholder="用户名" style="height:30px;padding:0 8px;">
+                            <input id="fs-admin-password" type="text" placeholder="密码" style="height:30px;padding:0 8px;">
+                            <select id="fs-admin-role" style="height:30px;padding:0 8px;">
+                                <option value="student">学生 (Student)</option>
+                                <option value="teacher">老师 (Teacher)</option>
+                            </select>
+                            <div style="display:flex;gap:8px;">
+                                <button id="fs-admin-create" style="padding:6px 12px;">创建</button>
+                                <button id="fs-admin-refresh" style="padding:6px 12px;">刷新列表</button>
+                            </div>
+                            <div id="fs-admin-status" style="font-size:12px;min-height:16px;opacity:0.85;"></div>
+                            <div id="fs-admin-user-list" style="height:290px;overflow:auto;border:1px solid rgba(255,255,255,0.15);padding:8px;border-radius:2px;"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.getElementById('game').appendChild(fsDiv);
 
-    menu.beforeAll(function(){
-        //var offset = (regionsData[Engine.player.region].x > 600 ? 120 : -120);
-        //mapPanel.map.center.x = 510+offset;
-        mapPanel.map.setControls(false);
+        var placeDiv = function(){
+            var canvas = UI.scene.game.canvas;
+            // Embed inside the InfoPanel area with margins, keep clear top-right red close button.
+            var desiredWidth = Math.max(680, Math.min(w - 80, canvas.width - 140));
+            fsDiv.style.width = desiredWidth + 'px';
+            fsDiv.style.left = (canvas.offsetLeft + x + 20) + 'px';
+            fsDiv.style.top = (canvas.offsetTop + panelTop + 56) + 'px';
+            var desiredHeight = Math.max(320, Math.min(panelH - 96, canvas.height - (panelTop + 70)));
+            fsDiv.style.height = desiredHeight + 'px';
+
+            // Internal adaptive heights.
+            var bodyH = Math.max(260, fsDiv.clientHeight - 110);
+            var studentLayout = document.getElementById('fs-student-layout');
+            if (studentLayout) studentLayout.style.height = bodyH + 'px';
+            var teacherList = document.getElementById('fs-teacher-submissions');
+            if (teacherList) teacherList.style.height = Math.max(180, bodyH - 70) + 'px';
+            var adminList = document.getElementById('fs-admin-user-list');
+            if (adminList) adminList.style.height = Math.max(140, bodyH - 210) + 'px';
+            var hwBox = document.getElementById('fs-homework-list');
+            if (hwBox) hwBox.style.maxHeight = Math.max(90, Math.floor(bodyH * 0.32)) + 'px';
+        };
+        placeDiv();
+        fsDiv._placeDiv = placeDiv;
+        window.addEventListener('resize', placeDiv);
+        fsDiv.addEventListener('keydown', function(e){ e.stopPropagation(); });
+        fsDiv.addEventListener('keyup', function(e){ e.stopPropagation(); });
+
+        var updateUsage = function(usedBytes, maxBytes){
+            var toMB = function(n){ return (n/1024/1024).toFixed(1) + ' MB'; };
+            var pct = Math.max(0, Math.min(100, Math.round(usedBytes * 100 / Math.max(1, maxBytes))));
+            document.getElementById('fs-usage-text').innerText = toMB(usedBytes) + ' / ' + toMB(maxBytes);
+            document.getElementById('fs-usage-bar').style.width = pct + '%';
+            document.getElementById('fs-usage-bar').style.background = (pct > 90 ? '#d9534f' : pct > 70 ? '#f0ad4e' : '#4caf50');
+        };
+
+        var renderList = function(files, usedBytes, maxBytes){
+            var list = document.getElementById('fs-list');
+            list.innerHTML = '';
+            if(!files || !files.length){
+                list.innerHTML = '<div style="opacity:0.7;">暂无文件</div>';
+            } else {
+                files.forEach(function(f){
+                    var row = document.createElement('div');
+                    row.style.display = 'flex';
+                    row.style.justifyContent = 'space-between';
+                    row.style.alignItems = 'center';
+                    row.style.padding = '4px 0';
+                    row.style.borderBottom = '1px dashed rgba(255,255,255,0.1)';
+                    var left = document.createElement('div');
+                    left.innerText = f.name + ' (' + (f.size/1024).toFixed(1) + ' KB)';
+                    var right = document.createElement('div');
+                    var a = document.createElement('a');
+                    a.href = '/fs/download/' + f.id;
+                    a.innerText = '下载';
+                    a.style.color = '#9dd2ff';
+                    a.target = '_blank';
+                    right.appendChild(a);
+                    row.appendChild(left);
+                    row.appendChild(right);
+                    list.appendChild(row);
+                });
+            }
+            updateUsage(usedBytes || 0, maxBytes || (50*1024*1024));
+        };
+        var renderHomeworkSubmissions = function(submissions){
+            var box = document.getElementById('fs-homework-list');
+            if (!box) return;
+            box.innerHTML = '';
+            if (!submissions || !submissions.length) {
+                box.innerHTML = '<div style="opacity:0.7;">暂无作业提交记录</div>';
+                return;
+            }
+            submissions.forEach(function(s){
+                var row = document.createElement('div');
+                row.style.padding = '4px 0';
+                row.style.borderBottom = '1px dashed rgba(255,255,255,0.1)';
+                var status = s.reviewed ? '已批阅' : '待批阅';
+                var statusColor = s.reviewed ? '#9ef7a2' : '#ffd27a';
+                var title = (s.assignmentTitle || '作业任务').replace(/\n/g, ' ').slice(0, 36);
+                var submitTime = s.submittedAt ? new Date(s.submittedAt).toLocaleString() : '';
+                var scoreText = (s.score !== null && s.score !== undefined) ? ('，评分：' + s.score) : '';
+                row.innerHTML = '<div style="font-size:12px;">' + title + '</div>'
+                    + '<div style="font-size:11px;opacity:0.8;">提交：' + submitTime + '</div>'
+                    + '<div style="font-size:11px;color:' + statusColor + ';">状态：' + status + scoreText + '</div>';
+                box.appendChild(row);
+            });
+        };
+        var refreshMissionStats = function(playerName){
+            var box = document.getElementById('fs-mission-stats');
+            if (!box || !playerName) return;
+            fetch('/homework/mission-stats/' + encodeURIComponent(playerName))
+                .then(function(r){ return r.json(); })
+                .then(function(resp){
+                    var m = (resp && resp.mission) || {};
+                    box.innerHTML =
+                        '任务统计：'
+                        + ' 提交次数 <b>' + (m.submissions || 0) + '</b>'
+                        + ' | 市场点数 <b>' + (m.marketPoints || 0) + '</b>'
+                        + ' | 学习经验 <b>' + (m.learningXP || 0) + '</b>'
+                        + ' | 在线时长 <b>' + (((m.onlineHours || 0) / 6).toFixed(1)) + 'h</b>';
+                })
+                .catch(function(){
+                    box.innerText = '任务统计：读取失败';
+                });
+        };
+        var renderTeacherSubmissions = function(submissions){
+            var box = document.getElementById('fs-teacher-submissions');
+            if (!box) return;
+            box.innerHTML = '';
+            if (!submissions || !submissions.length) {
+                box.innerHTML = '<div style="opacity:0.7;">暂无学生提交</div>';
+                return;
+            }
+            submissions.forEach(function(s){
+                var row = document.createElement('div');
+                row.style.padding = '10px 0';
+                row.style.borderBottom = '1px dashed rgba(255,255,255,0.15)';
+                var t = (s.assignmentTitle || '作业').replace(/\n/g, ' ').slice(0, 40);
+                var when = s.submittedAt ? new Date(s.submittedAt).toLocaleString() : '';
+                var status = s.reviewed ? '已批阅' : '待批阅';
+                var color = s.reviewed ? '#9ef7a2' : '#ffd27a';
+                var scoreVal = (s.score !== null && s.score !== undefined) ? s.score : '';
+                row.innerHTML =
+                    '<div style="font-size:15px;line-height:1.4;"><b>' + (s.studentName || '-') + '</b> | ' + t + '</div>' +
+                    '<div style="font-size:13px;opacity:0.85;line-height:1.4;">提交：' + when + ' | 文件：' + (s.fileName || '-') + '</div>' +
+                    '<div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap;">' +
+                        '<a style="color:#9dd2ff;font-size:14px;" target="_blank" href="/fs/download/' + s.fileId + '">下载</a>' +
+                        '<span style="font-size:14px;color:' + color + ';">状态：' + status + '</span>' +
+                        '<label style="font-size:14px;">评分(0-100)：</label>' +
+                        '<input type="number" min="0" max="100" step="1" value="' + scoreVal + '" style="width:90px;height:28px;font-size:14px;" />' +
+                        '<button style="padding:6px 12px;font-size:14px;">提交批阅</button>' +
+                    '</div>';
+                var input = row.querySelector('input');
+                var btn = row.querySelector('button');
+                btn.onclick = function(){
+                    var n = Number(input.value);
+                    if (!Number.isInteger(n) || n < 0 || n > 100) {
+                        alert('评分必须是 0-100 的整数');
+                        return;
+                    }
+                    fetch('/homework/review', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            role: 'teacher',
+                            reviewer: (Engine.player && Engine.player.name) || 'teacher',
+                            submissionId: s._id || s.id,
+                            score: n
+                        })
+                    })
+                        .then(function(r){ return r.json(); })
+                        .then(function(resp){
+                            if (!(resp && resp.success)) throw new Error((resp && resp.error) || '批阅失败');
+                            btn.innerText = '已批阅';
+                            btn.disabled = true;
+                        })
+                        .catch(function(err){ alert(err.message); });
+                };
+                box.appendChild(row);
+            });
+        };
+        var refreshTeacherSubmissions = function(){
+            fetch('/homework/submissions?board=taskhouse')
+                .then(function(r){ return r.json(); })
+                .then(function(resp){ renderTeacherSubmissions(resp.submissions || []); })
+                .catch(function(err){
+                    var box = document.getElementById('fs-teacher-submissions');
+                    if (box) box.innerHTML = '<div style="color:#ffb3b3;">加载失败：' + err.message + '</div>';
+                });
+        };
+        var setAdminStatus = function(msg, isError){
+            var box = document.getElementById('fs-admin-status');
+            if (!box) return;
+            box.style.color = isError ? '#ffb3b3' : '#9ef7a2';
+            box.innerText = msg || '';
+        };
+        var renderAdminUsers = function(users){
+            var list = document.getElementById('fs-admin-user-list');
+            if (!list) return;
+            list.innerHTML = '';
+            if (!users || !users.length) {
+                list.innerHTML = '<div style="opacity:0.7;">暂无账号</div>';
+                return;
+            }
+            users.forEach(function(u){
+                var row = document.createElement('div');
+                row.style.display = 'flex';
+                row.style.justifyContent = 'space-between';
+                row.style.alignItems = 'center';
+                row.style.padding = '6px 0';
+                row.style.borderBottom = '1px dashed rgba(255,255,255,0.15)';
+                row.innerHTML = '<span><b>' + u.username + '</b> (' + u.role + ')</span>';
+                var delBtn = document.createElement('button');
+                delBtn.innerText = '删除';
+                delBtn.style.padding = '4px 8px';
+                delBtn.style.background = '#8b2b2b';
+                delBtn.style.color = '#fff';
+                delBtn.style.border = '1px solid #641f1f';
+                delBtn.style.cursor = 'pointer';
+                delBtn.onclick = function(){
+                    if(!confirm('确定删除 ' + u.username + ' ?')) return;
+                    fetch('/admin/users/' + encodeURIComponent(u.username), { method: 'DELETE' })
+                        .then(function(r){ return r.json(); })
+                        .then(function(resp){
+                            if (!(resp && resp.success)) throw new Error((resp && resp.error) || '删除失败');
+                            renderAdminUsers(resp.users || []);
+                            setAdminStatus('已删除：' + u.username, false);
+                        })
+                        .catch(function(err){ setAdminStatus(err.message, true); });
+                };
+                row.appendChild(delBtn);
+                list.appendChild(row);
+            });
+        };
+        var refreshAdminUsers = function(){
+            fetch('/admin/users')
+                .then(function(r){ return r.json(); })
+                .then(function(resp){
+                    if (!(resp && resp.success)) throw new Error((resp && resp.error) || '加载账号失败');
+                    renderAdminUsers(resp.users || []);
+                })
+                .catch(function(err){ setAdminStatus(err.message, true); });
+        };
+        var createAdminUser = function(){
+            var usernameEl = document.getElementById('fs-admin-username');
+            var passwordEl = document.getElementById('fs-admin-password');
+            var roleEl = document.getElementById('fs-admin-role');
+            if (!usernameEl || !passwordEl || !roleEl) return;
+            var username = (usernameEl.value || '').trim();
+            var password = (passwordEl.value || '').trim();
+            var role = roleEl.value;
+            if (!username || !password || !role) {
+                setAdminStatus('请输入完整信息', true);
+                return;
+            }
+            fetch('/admin/users', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: username, password: password, role: role })
+            })
+                .then(function(r){ return r.json(); })
+                .then(function(resp){
+                    if (!(resp && resp.success)) throw new Error((resp && resp.error) || '创建失败');
+                    usernameEl.value = '';
+                    passwordEl.value = '';
+                    renderAdminUsers(resp.users || []);
+                    setAdminStatus('账号创建成功：' + username, false);
+                })
+                .catch(function(err){ setAdminStatus(err.message, true); });
+        };
+        var switchTeacherPage = function(page){
+            var studentLayout = document.getElementById('fs-student-layout');
+            var teacherLayout = document.getElementById('fs-teacher-layout');
+            var reviewCol = document.getElementById('fs-teacher-review-col');
+            var adminCol = document.getElementById('fs-teacher-admin-col');
+            var tabFiles = document.getElementById('fs-teacher-tab-files');
+            var tabReview = document.getElementById('fs-teacher-tab-review');
+            var tabAdmin = document.getElementById('fs-teacher-tab-admin');
+            if (!studentLayout || !teacherLayout) return;
+
+            studentLayout.style.display = (page === 'files') ? 'flex' : 'none';
+            teacherLayout.style.display = (page === 'files') ? 'none' : 'block';
+            if (reviewCol) reviewCol.style.display = (page === 'review') ? 'block' : 'none';
+            if (adminCol) adminCol.style.display = (page === 'admin') ? 'block' : 'none';
+
+            var setTab = function(btn, active){
+                if(!btn) return;
+                btn.style.opacity = active ? '1' : '0.65';
+                btn.style.borderColor = active ? '#e7c98b' : '#4a341f';
+            };
+            setTab(tabFiles, page === 'files');
+            setTab(tabReview, page === 'review');
+            setTab(tabAdmin, page === 'admin');
+        };
+
+        setTimeout(function() {
+            var styleGameBtn = function(btn, tone){
+                if(!btn) return;
+                var bg = tone === 'green' ? '#2e7d32' : '#6b4c33';
+                var bd = tone === 'green' ? '#1b5e20' : '#4a341f';
+                btn.style.background = bg;
+                btn.style.color = '#fff';
+                btn.style.border = '1px solid ' + bd;
+                btn.style.borderRadius = '2px';
+                btn.style.fontFamily = 'belwe';
+                btn.style.cursor = 'pointer';
+                btn.onmouseenter = function(){ btn.style.filter = 'brightness(1.08)'; };
+                btn.onmouseleave = function(){ btn.style.filter = 'none'; };
+            };
+            var saveBtn = document.getElementById('fs-save');
+            styleGameBtn(saveBtn);
+            if (saveBtn) saveBtn.onclick = function() {
+                var note = document.getElementById('fs-note').value;
+                var playerName = Engine.player.name;
+                fetch('/fs/note/save', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ playerName: playerName, note: note })
+                }).then(r=>r.json()).then(d => {
+                    if(d && d.success) {
+                        UI.tooltip.updateInfo('free', {title: '提示', body: '笔记已保存'});
+                        UI.tooltip.display();
+                        setTimeout(function(){ UI.tooltip.hide(); }, 1200);
+                    }
+                });
+            };
+            var uploadBtn = document.getElementById('fs-upload');
+            styleGameBtn(uploadBtn, 'green');
+            if (uploadBtn) uploadBtn.onclick = function() {
+                var file = document.getElementById('fs-file').files[0];
+                if (!file) return;
+                var fd = new FormData();
+                fd.append('document', file);
+                fd.append('playerName', Engine.player.name);
+                fetch('/fs/upload', { method: 'POST', body: fd })
+                    .then(function(r){
+                        return r.text().then(function(text){
+                            var data = {};
+                            try {
+                                data = text ? JSON.parse(text) : {};
+                            } catch (e) {
+                                data = { success: false, error: text || ('HTTP ' + r.status) };
+                            }
+                            data._ok = r.ok;
+                            data._status = r.status;
+                            return data;
+                        });
+                    })
+                    .then(function(d){
+                        if(d && d.success && d._ok){
+                            document.getElementById('fs-file').value = '';
+                            fetch('/fs/list/' + encodeURIComponent(Engine.player.name))
+                                .then(r=>r.json())
+                                .then(function(listResp){
+                                    renderList(listResp.files, listResp.usedBytes, listResp.maxBytes);
+                                });
+                            UI.tooltip.updateInfo('free', {title: '提示', body: '文件上传成功'});
+                            UI.tooltip.display();
+                            setTimeout(function(){ UI.tooltip.hide(); }, 1200);
+                        } else {
+                            alert('上传失败：' + (d && d.error ? d.error : ('HTTP ' + (d && d._status ? d._status : '未知错误'))));
+                        }
+                    });
+            };
+            var refreshBtn = document.getElementById('fs-teacher-refresh');
+            var exportBtn = document.getElementById('fs-teacher-export');
+            var tabFilesBtn = document.getElementById('fs-teacher-tab-files');
+            var tabReviewBtn = document.getElementById('fs-teacher-tab-review');
+            var tabAdminBtn = document.getElementById('fs-teacher-tab-admin');
+            var adminCreateBtn = document.getElementById('fs-admin-create');
+            var adminRefreshBtn = document.getElementById('fs-admin-refresh');
+            var modeBtn = document.getElementById('fs-mode-toggle');
+            styleGameBtn(refreshBtn);
+            styleGameBtn(exportBtn);
+            styleGameBtn(tabFilesBtn);
+            styleGameBtn(tabReviewBtn);
+            styleGameBtn(tabAdminBtn);
+            styleGameBtn(adminCreateBtn);
+            styleGameBtn(adminRefreshBtn);
+            styleGameBtn(modeBtn);
+            if (refreshBtn) refreshBtn.onclick = refreshTeacherSubmissions;
+            if (exportBtn) exportBtn.onclick = function(){
+                window.open('/homework/submissions/export?board=taskhouse', '_blank');
+            };
+            if (tabFilesBtn) tabFilesBtn.onclick = function(){ switchTeacherPage('files'); };
+            if (tabReviewBtn) tabReviewBtn.onclick = function(){
+                switchTeacherPage('review');
+                refreshTeacherSubmissions();
+            };
+            if (tabAdminBtn) tabAdminBtn.onclick = function(){
+                switchTeacherPage('admin');
+                refreshAdminUsers();
+            };
+            if (adminCreateBtn) adminCreateBtn.onclick = createAdminUser;
+            if (adminRefreshBtn) adminRefreshBtn.onclick = refreshAdminUsers;
+            if (modeBtn) modeBtn.onclick = function(){
+                var studentLayout = document.getElementById('fs-student-layout');
+                var teacherLayout = document.getElementById('fs-teacher-layout');
+                var showingTeacher = teacherLayout && teacherLayout.style.display !== 'none';
+                if (showingTeacher) {
+                    if (teacherLayout) teacherLayout.style.display = 'none';
+                    if (studentLayout) studentLayout.style.display = 'flex';
+                    modeBtn.innerText = '切换到批阅台';
+                } else {
+                    if (studentLayout) studentLayout.style.display = 'none';
+                    if (teacherLayout) teacherLayout.style.display = 'block';
+                    modeBtn.innerText = '切换到文件工具';
+                    refreshTeacherSubmissions();
+                }
+            };
+            fsDiv._renderList = function(filesResp){
+                renderList(filesResp.files, filesResp.usedBytes, filesResp.maxBytes);
+            };
+            fsDiv._renderHomeworkSubmissions = renderHomeworkSubmissions;
+            fsDiv._refreshTeacherSubmissions = refreshTeacherSubmissions;
+            fsDiv._refreshAdminUsers = refreshAdminUsers;
+            fsDiv._refreshMissionStats = refreshMissionStats;
+            fsDiv._switchTeacherPage = switchTeacherPage;
+        }, 300);
+    }
+
+    menu.addEvent('onOpen', function() {
+        fsDiv.style.display = 'block';
+        if (fsDiv._placeDiv) fsDiv._placeDiv();
+        // Ensure quick bubbles are collapsed while mission panel is open.
+        Engine.setMenuIconsExpanded(false);
+        if (Engine.scene && Engine.scene.input && Engine.scene.input.keyboard) {
+            Engine.scene.input.keyboard.disableGlobalCapture();
+        }
+        var playerName = Engine.player.name;
+        var isTeacherNow = !!(Client.userData && Client.userData.role === 'teacher');
+        if (fsDiv._refreshMissionStats) fsDiv._refreshMissionStats(playerName);
+        var studentLayout = document.getElementById('fs-student-layout');
+        var teacherLayout = document.getElementById('fs-teacher-layout');
+        var modeBtn = document.getElementById('fs-mode-toggle');
+        if (studentLayout) studentLayout.style.display = isTeacherNow ? 'none' : 'flex';
+        if (teacherLayout) teacherLayout.style.display = isTeacherNow ? 'block' : 'none';
+        if (modeBtn) {
+            modeBtn.style.display = 'none';
+            modeBtn.innerText = '切换到文件工具';
+        }
+        // Teacher mode: three pages (files/review/admin), default to review.
+        if (isTeacherNow) {
+            if (fsDiv._switchTeacherPage) fsDiv._switchTeacherPage('review');
+            if (fsDiv._refreshTeacherSubmissions) fsDiv._refreshTeacherSubmissions();
+            if (fsDiv._refreshAdminUsers) fsDiv._refreshAdminUsers();
+            return;
+        }
+        fetch('/fs/note/' + encodeURIComponent(playerName)).then(r=>r.json()).then(d => {
+            document.getElementById('fs-note').value = d.note || '';
+            document.getElementById('fs-note').focus();
+        });
+        fetch('/fs/list/' + encodeURIComponent(playerName)).then(r=>r.json()).then(function(listResp){
+            if(fsDiv._renderList) fsDiv._renderList(listResp);
+        });
+        fetch('/homework/submissions/' + encodeURIComponent(playerName) + '?board=taskhouse')
+            .then(r=>r.json())
+            .then(function(resp){
+                if (fsDiv._renderHomeworkSubmissions) {
+                    fsDiv._renderHomeworkSubmissions(resp.submissions || []);
+                }
+            });
     });
 
-    menu.addEvent('onOpen',function(){
-        status.update();
-        mapPanel.map.centerOnRegion();
-        mapPanel.legend.hide();
-        mapPanel.hideButtons();
+    menu.addEvent('onClose', function() {
+        fsDiv.style.display = 'none';
+        if (Engine.scene && Engine.scene.input && Engine.scene.input.keyboard) {
+            Engine.scene.input.keyboard.enableGlobalCapture();
+        }
+        // Menu.hide() will call Engine.displayHUD() after onClose; enforce collapsed state after that.
+        setTimeout(function () {
+            Engine.setMenuIconsExpanded(true);
+        }, 0);
     });
-    menu.addEvent('onUpdateMap',mapPanel.map.updatePins.bind(mapPanel.map));
+
     return menu;
 };
 
 Engine.makeMapMenu = function(mapPanel){
-    var map = new Menu('World Map');
+    var map = new Menu('世界地图');
     map.log = true;
     map.hook = 'map';
     map.setSound(Engine.scene.sound.add('page_turn2'));
@@ -1671,7 +2813,7 @@ Engine.updateBldRect = function(){
 
 Engine.makeInventory = function(statsPanel){
     // ## Inventories are only displayed if a trigger calls onUpdateInventory; TODO change that!!
-    var inventory = new Menu('Inventory');
+    var inventory = new Menu('背包');
     inventory.log = true;
     inventory.setSound(Engine.scene.sound.add('inventory'));
 
@@ -1714,7 +2856,7 @@ Engine.makeInventory = function(statsPanel){
 };
 
 Engine.makeCharacterMenu = function(){
-    var menu = new Menu('Character');
+    var menu = new Menu('角色');
     menu.log = true;
     menu.setSound(Engine.scene.sound.add('page_turn'));
 
@@ -1732,9 +2874,9 @@ Engine.makeCharacterMenu = function(){
     var questh = 380-classh;
     var logh = 380 - citizenh;
 
-    var log = menu.addPanel('log', new JournalPanel(citizenx,citizeny,citizenw,logh+citizenh,'Journal'));
+    var log = menu.addPanel('log', new JournalPanel(citizenx,citizeny,citizenw,logh+citizenh,'日记'));
 
-    var classpanel = menu.addPanel('class', new CharacterPanel(classx,classy,classw,classh,'Multi-Class status'));
+    var classpanel = menu.addPanel('class', new CharacterPanel(classx,classy,classw,classh,'多职业状态'));
     var sx = classx + 15;
     var cx = sx;
     var cy = classy + 30;
@@ -1749,7 +2891,7 @@ Engine.makeCharacterMenu = function(){
         }
     }
 
-    // var quests = menu.addPanel('quests', new Panel(classx,questy,classw,questh,'Daily quests'));
+    var missionPanel = menu.addPanel('mission_stats', new MissionPanel(classx,questy,classw,questh,'任务统计'));
 
     var w = 620;
     var x = (UI.getGameWidth()-w)/2;
@@ -1764,9 +2906,18 @@ Engine.makeCharacterMenu = function(){
         if(abilities.displayed) abilities.updateContent();
     });
     menu.addEvent('onUpdateHistory',log.update.bind(log));
+    menu.addEvent('onUpdateMission', function(){
+        fetch('/homework/mission-stats/' + encodeURIComponent(Engine.player.name))
+            .then(function(r){ return r.json(); })
+            .then(function(resp){
+                missionPanel.updateMission((resp && resp.mission) || {});
+            })
+            .catch(function(){ missionPanel.updateMission({}); });
+    });
     menu.addEvent('onOpen',function(){
         classpanel.update();
         log.update();
+        menu.trigger('onUpdateMission');
     });
     //menu.addEvent('onUpdateCitizen',citizen.update.bind(citizen));
     //menu.addEvent('onUpdateCommit',commit.updateInventory.bind(commit));
@@ -1806,28 +2957,31 @@ Engine.focusPlayer = function(){
 };
 
 Engine.addHero = function(data){
-    // data comes from the initTrim()'ed packet of the player
-    Engine.player = new Hero();
-    Engine.player.setUp(data);
-
-    // Engine.camera.startFollow(Engine.player); // leave outside of constructor
-    // Engine.camera.stopFollow();
-    // Engine.camera.centerOn(Engine.player.x, Engine.player.y);
-    // Engine.focusPlayer();
-
-    //Engine.camera.setDeadzone(7*32,5*32);
+    console.log('[DEBUG] Engine.addHero called with data:', data);
+    try {
+        Engine.player = new Hero();
+        if (!Engine.player) throw new Error('Failed to instantiate Hero class');
+        Engine.player.setUp(data);
+        console.log('[DEBUG] Engine.addHero: hero successfully added and set up at tile', Engine.player.tileX, ',', Engine.player.tileY, 'pixel', Engine.player.x, ',', Engine.player.y);
+        console.log('[DEBUG] Engine.addHero: hero chunk ID:', Engine.player.chunk);
+    } catch (e) {
+        console.error('[DEBUG] Engine.addHero: Failed to add hero!', e);
+        throw e;
+    }
+    
+    console.log('[DEBUG] Engine.addHero: setting camera follow...');
+    Engine.camera.startFollow(Engine.player);
     Engine.camera.setLerp(0.1);
-    /*var graphics = Engine.scene.add.graphics().setScrollFactor(0);
-    // graphics.lineStyle(2, 0x00ff00, 1);
-    var w = Engine.camera.deadzone.width;
-    var h = Engine.camera.deadzone.height;
-    graphics.strokeRect(Engine.camera.centerX-(w/2), Engine.camera.centerY-(h/2), w, h);
-    graphics.setDepth(2000);*/
 };
 
 Engine.updateEnvironment = function(){
-    if(!Engine.playerIsInitialized) return;
+    if(!Engine.playerIsInitialized) {
+        console.warn('[DEBUG] Engine.updateEnvironment: player not initialized yet, skipping.');
+        return;
+    }
+    console.log('[DEBUG] Engine.updateEnvironment: player chunk is', Engine.player.chunk);
     var chunks = Utils.listAdjacentAOIs(Engine.player.chunk);
+    console.log('[DEBUG] Engine.updateEnvironment: adjacent chunks are', chunks);
     var newChunks = chunks.diff(Engine.displayedChunks);
     var oldChunks = Engine.displayedChunks.diff(chunks);
 
@@ -1845,15 +2999,19 @@ Engine.updateEnvironment = function(){
     var l = (tl.x-World.chunkWidth)*32;
     var t = (tl.y-World.chunkHeight)*32;
     Engine.camera.setBounds(l,t,World.chunkWidth*3*32,World.chunkHeight*3*32);
-    console.log(Engine.camera.getBounds());
+    console.log('[DEBUG] Engine.updateEnvironment: camera bounds set to', Engine.camera.getBounds());
 };
 
 Engine.displayChunk = function(id){
+    console.log('[DEBUG] Engine.displayChunk: displaying chunk', id);
     if(Engine.mapDataCache[id]){
+        console.log('[DEBUG] Engine.displayChunk: using cached data for chunk', id);
         // Chunks are deleted and redrawn rather than having their visibility toggled on/off, to avoid accumulating in memory
         Engine.drawChunk(Engine.mapDataCache[id],id);
     }else {
-        Engine.loadJSON(Engine.mapDataLocation+'/chunk' + id + '.json', Engine.drawChunk, id);
+        var path = Engine.mapDataLocation+'/chunk' + id + '.json';
+        console.log('[DEBUG] Engine.displayChunk: loading chunk from', path);
+        Engine.loadJSON(path, Engine.drawChunk, id);
     }
 };
 
@@ -1862,20 +3020,30 @@ Engine.loadJSON = function(path,callback,data){
     xobj.overrideMimeType("application/json");
     xobj.open('GET', path, true);
     xobj.onreadystatechange = function () {
-        if (xobj.readyState == 4 && xobj.status == "200") {
-            // Required use of an anonymous callback as .open will NOT return a value but simply returns undefined in asynchronous mode
-            callback(JSON.parse(xobj.responseText),data);
+        if (xobj.readyState == 4) {
+            if (xobj.status == "200") {
+                console.log('[DEBUG] Engine.loadJSON: successfully loaded', path);
+                callback(JSON.parse(xobj.responseText),data);
+            } else {
+                console.error('[DEBUG] Engine.loadJSON: failed to load', path, 'status:', xobj.status);
+            }
         }
     };
     xobj.send(null);
 };
 
 Engine.drawChunk = function(mapData,id){
-    var chunk = new Chunk(mapData, Engine.tilesetData, Engine.scene);
-    Engine.chunks[chunk.id] = chunk;
-    if (!Engine.mapDataCache[chunk.id]) Engine.mapDataCache[chunk.id] = mapData;
-    Engine.displayedChunks.push(chunk.id);
-    Engine.updateBehindness();
+    console.log('[DEBUG] Engine.drawChunk: drawing chunk', id, 'with data:', mapData ? 'exists' : 'null');
+    try {
+        var chunk = new Chunk(mapData, Engine.tilesetData, Engine.scene);
+        Engine.chunks[chunk.id] = chunk;
+        if (!Engine.mapDataCache[chunk.id]) Engine.mapDataCache[chunk.id] = mapData;
+        Engine.displayedChunks.push(chunk.id);
+        Engine.updateBehindness();
+        console.log('[DEBUG] Engine.drawChunk: chunk', id, 'drawn successfully. Total displayed chunks:', Engine.displayedChunks.length);
+    } catch (e) {
+        console.error('[DEBUG] Engine.drawChunk: failed to draw chunk', id, e);
+    }
 };
 
 Engine.removeChunk = function(id){
@@ -1907,7 +3075,7 @@ Engine.handleKeyboard = function(event){
         case ' ':
             console.log('Space');
             // if(!Engine.chatBar.displayed && !Engine.inMenu) Engine.focusPlayer();
-            if(!Engine.chatBar.displayed && !Engine.inMenu) Engine.toggleCamLock();
+            if((!Engine.chatBar || !Engine.chatBar.displayed) && !Engine.inMenu) Engine.toggleCamLock();
             break;
     }
 };
@@ -1918,6 +3086,7 @@ Engine.handleDown = function(pointer,objects){
 };
 
 Engine.handleClick = function(pointer,objects){
+    if (!Engine.playerIsInitialized || !Engine.player) return; // 修复：未初始化完成时拦截所有点击操作
     UI.upCursor();
     if(objects.length > 0){
         for(var i = 0; i < Math.min(objects.length,2); i++){ // disallow bubbling too deep, only useful in menus (i.e. shallow)
@@ -1961,6 +3130,7 @@ Engine.handleDrag = function(pointer,object,dragX,dragY){
 };
 
 Engine.moveToClick = function(pointer){
+    if (!Engine.player) return; // 修复：防止玩家未初始化时报错
     Engine.player.setDestinationAction(0);
     Engine.computePath(Engine.getMouseCoordinates(pointer).tile,false);
 };
@@ -1970,6 +3140,7 @@ Engine.computePath = function(position,nextTo){
     var x = position.x;
     var y = position.y;
     if(x === undefined || y === undefined) console.warn('Pathfiding to undefined coordinates');
+    if(x < 0 || y < 0 || x >= World.worldWidth || y >= World.worldHeight) return;
     // if(!nextTo && Engine.checkCollision(x,y)) return;
     var start = Engine.player.getPFstart();
     if(Engine.player.moving) Engine.player.stop();
@@ -2251,8 +3422,21 @@ Engine.enterBuilding = function(id){
     mainMenu.display();
     building.handleOut();
 
-    Engine.buildingTitle.setText(buildingData.name);
-    var owner = Engine.currentBuiling.isOwned() ? 'Your' : (Engine.currentBuiling.ownerName || 'Player')+'\'s';
+    var displayBuildingName = buildingData.name;
+    if (building.buildingType == 11 && !Engine.currentBuiling.isOwned() && (!Engine.currentBuiling.ownerName || Engine.currentBuiling.ownerName === 'John Doe')) {
+        displayBuildingName = '无名的任务小屋';
+    }
+    Engine.buildingTitle.setText(displayBuildingName);
+    var ownerLabel = Engine.currentBuiling.ownerName;
+    var isDefaultOwner = (!ownerLabel || ownerLabel === 'John Doe');
+    if (!ownerLabel || ownerLabel === 'John Doe') {
+        ownerLabel = Engine.currentBuiling.civBuilding ? 'Enemy' : 'Player';
+    }
+    var owner = Engine.currentBuiling.isOwned() ? 'Your' : ownerLabel + '\'s';
+    // For unnamed public central hall, show plain title without "John Doe's" style prefix.
+    if (building.buildingType == 10 && isDefaultOwner) {
+        owner = '';
+    }
     Engine.buildingTitle.capsule.setText(owner);
     Engine.buildingTitle.move(Engine.currentMenu.titleY);
     Engine.buildingTitle.display();
@@ -2316,7 +3500,7 @@ Engine.requestBomb = function(x,y){
 
 // General battle action method called by the more specific ones (except moving)
 Engine.requestBattleAction = function(action,data){
-    BattleManager.actionTaken = true;
+    BattleManager.lockActionInput();
     Client.battleAction(action,data);
 };
 

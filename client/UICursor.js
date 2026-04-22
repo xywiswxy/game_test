@@ -12,7 +12,7 @@ const UICursor = new Phaser.Class({
 
         CustomSprite.call(this, 'UI', UI.getGameWidth()/2, UI.getGameHeight()/2, 'cursors','cursor');
 
-        this.setDepth(25);
+        this.setDepth(120);
         this.setOrigin(0,0);
 
         this.cursorFrames = {

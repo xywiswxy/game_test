@@ -97,6 +97,22 @@
       "anchor": {"x":0.18,"y":0.8},
       "collisions": [[0,0],[0,-1],[1,-1],[1,0]]
     },
+    "tree_1_nc":{
+      "frame": {"x":5,"y":298,"w":126,"h":150},
+      "anchor": {"x":0.21,"y":0.8}
+    },
+    "tree_2_nc":{
+      "frame": {"x":132,"y":284,"w":128,"h":164},
+      "anchor": {"x":0.25,"y":0.8}
+    },
+    "tree_3_nc":{
+      "frame": {"x":260,"y":279,"w":151,"h":169},
+      "anchor": {"x":0.18,"y":0.8}
+    },
+    "tree_4_nc":{
+      "frame": {"x":482,"y":4,"w":157,"h":164},
+      "anchor": {"x":0.18,"y":0.8}
+    },
     "tree_dead":{
       "frame": {"x":378,"y":128,"w":134,"h":151},
       "anchor": {"x":0.04,"y":0.8},
@@ -261,17 +277,21 @@
     "wl":"water_left",
     "wr":"water_right",
     "wbtl":"water_bend_tl",
-    "wctl":"water_corner_tl",
+    "wctl":"water_corner_br",
     "wbtr":"water_bend_tr",
-    "wctr":"water_corner_tr",
+    "wctr":"water_corner_bl",
     "wbbr":"water_bend_br",
-    "wcbr":"water_corner_br",
+    "wcbr":"water_corner_tl",
     "wbbl":"water_bend_bl",
-    "wcbl":"water_corner_bl",
+    "wcbl":"water_corner_tr",
     "t1":"tree_1",
     "t2":"tree_2",
     "t3":"tree_3",
     "t4":"tree_4",
+    "nt1":"tree_1_nc",
+    "nt2":"tree_2_nc",
+    "nt3":"tree_3_nc",
+    "nt4":"tree_4_nc",
     "td":"tree_dead",
     "b1":"bush_1",
     "b2":"bush_2",

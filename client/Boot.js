@@ -23,7 +23,8 @@ var Boot = new Phaser.Class({
     },
 
     create: function(){
-        Client.getBootParameters();
+        // Delaying boot parameters until login success
+        // Client.getBootParameters();
 
         var masterData = this.cache.json.get(Boot.masterKey);
         //Boot.tilesets = masterData.tilesets;
@@ -35,6 +36,11 @@ var Boot = new Phaser.Class({
             1: this.launchUI, // 1 for getting boot parameters
             2: this.displayButton // 2 for UI scene creation
         };
+        // 兼容学习版的小游戏：确保有初始默认配置，防止报错
+        if (!Client.gameConfig) {
+            Client.gameConfig = { boot: { offerTutorial: false, autoBoot: false } };
+        }
+        
         this.displayTitle();
 
         Boot.WEBGL = true;
@@ -82,9 +88,9 @@ var Boot = new Phaser.Class({
 
     displayButton: function(){
         Boot.buttons = [];
-        Boot.buttons.push(new BigButton(512,400,'Play',UI.launchGameMode,true)); // true = bigger
+        Boot.buttons.push(new BigButton(512,400,'登录',UI.launchGameMode,true)); // true = bigger
 
-        if(Client.gameConfig.boot.offerTutorial) Boot.buttons.push(new BigButton(512, 450, 'Tutorial', UI.launchTutorialMode,true));
+        if(Client.gameConfig && Client.gameConfig.boot && Client.gameConfig.boot.offerTutorial) Boot.buttons.push(new BigButton(512, 450, 'Tutorial', UI.launchTutorialMode,true));
 
         Boot.buttons.forEach(function(b){
             b.display();

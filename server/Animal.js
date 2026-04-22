@@ -98,10 +98,14 @@ Animal.prototype.endFight = function(alive){
 
 Animal.prototype.findRandomDestination = function(){
     var r = GameServer.wildlifeParameters.wanderRange;
-    return {
-        x: Utils.clamp(this.x + Utils.randomInt(-r,r),0,World.worldWidth),
-        y: Utils.clamp(this.y + Utils.randomInt(-r,r),0,World.worldHeight)
-    };
+    for(var i = 0; i < 8; i++){
+        var candidate = {
+            x: Utils.clamp(this.x + Utils.randomInt(-r,r),0,World.worldWidth),
+            y: Utils.clamp(this.y + Utils.randomInt(-r,r),0,World.worldHeight)
+        };
+        if(!GameServer.isInProtectedPublicZone(candidate.x,candidate.y)) return candidate;
+    }
+    return {x:this.x,y:this.y};
 };
 
 Animal.prototype.die = function(){

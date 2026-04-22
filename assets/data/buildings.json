@@ -1,6 +1,6 @@
 {
   "1":{
-    "name": "Shack",
+    "name": "营地小屋",
     "base":{
       "width": 4,
       "height": 4
@@ -16,8 +16,8 @@
     }
   },
   "2":{
-    "name":"Tower",
-    "desc": "A guard tower than can intercept enemies.",
+    "name":"箭塔",
+    "desc": "可拦截并攻击敌人的防御塔。",
     "base":{
       "width": 4,
       "height": 4
@@ -42,8 +42,8 @@
     }
   },
   "3":{
-    "name": "Workshop",
-    "desc": "Allows to perform crafting.",
+    "name": "工坊",
+    "desc": "用于制作与合成道具。",
     "base":{
       "width": 6,
       "height": 4
@@ -62,8 +62,8 @@
     }
   },
   "4":{
-    "name": "Shop",
-    "desc": "Allows to sell or buy items to and from other players.",
+    "name": "商店",
+    "desc": "用于与其他玩家交易物品。",
     "base":{
       "width": 4,
       "height": 4
@@ -82,8 +82,8 @@
     }
   },
   "6":{
-    "name": "Lumber camp",
-    "desc": "Produces timber at regular intervals (must be placed next to a forest).",
+    "name": "伐木场",
+    "desc": "定期产出木材（需靠近森林放置）。",
     "base":{
       "width": 3,
       "height": 3
@@ -98,12 +98,65 @@
     "canFight": false,
     "stats": {
       "health": 200,
+      "def": 10
+    }
+  },
+  "999":{
+    "name": "教师讲台",
+    "desc": "上传和下载作业文件。",
+    "base":{
+      "width": 3,
+      "height": 3
+    },
+    "icon": "shop",
+    "sprite": "shop",
+    "recipe": {},
+    "mainMenu": "homework",
+    "depthOffset": 2,
+    "canFight": false,
+    "stats": {
+      "health": 500,
       "def": 20
     }
   },
-  "11":{
-    "name": "Shack",
-    "desc": "A place to rest.",
+  "10": {
+    "name": "中央大厅",
+    "desc": "在这里提交你的平台经济作业。",
+    "base": {
+      "width": 4,
+      "height": 4
+    },
+    "icon": "centralhall",
+    "sprite": "centralhall",
+    "foundations": "foundations_1",
+    "mainMenu": "homework",
+    "depthOffset": 2,
+    "canFight": false,
+    "stats": {
+      "health": 500,
+      "def": 20
+    }
+  },
+  "11": {
+    "name": "任务小屋",
+    "desc": "在这里领取和查看任务。",
+    "base": {
+      "width": 3,
+      "height": 3
+    },
+    "icon": "shop",
+    "sprite": "shop",
+    "mainMenu": "homework",
+    "depthOffset": 2,
+    "canFight": false,
+    "stats": {
+      "health": 500,
+      "def": 20
+    }
+  },
+  "12":{
+    "name": "休息小屋",
+    "desc": "用于休息并恢复体力与生命。",
     "base":{
       "width": 4,
       "height": 4

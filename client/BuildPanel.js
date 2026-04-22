@@ -19,7 +19,7 @@ function BuildPanel(x,y,width,height,title,invisible){
     this.currentPage = 0;
     this.starty = this.y+20;
 
-    var emptyMsg = "You can't built anything at the moment!";
+    var emptyMsg = "当前无法建造任何建筑（You can't build anything right now）";
     this.nothingTxt = this.addText(this.width/2,0,emptyMsg);
     this.nothingTxt.setOrigin(0.5,0);
     this.nothingTxt.setVisible(false);

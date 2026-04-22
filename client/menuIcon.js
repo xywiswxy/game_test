@@ -16,7 +16,7 @@ var menuIcon = function(x,y,icon,menu,tox,toy){
     });
     var bg_ = this.bg;
     this.bg.on('pointerover',function(){
-        UI.tooltip.updateInfo('free',{title:menu.name});
+        UI.tooltip.updateInfo('free',{title:(menu && menu.name) ? menu.name : '菜单'});
         UI.tooltip.display();
         bg_.setFrame('holder_over');
     });
@@ -33,43 +33,44 @@ menuIcon.prototype.toggle = function(){
         if(Engine.inBuilding || (Engine.currentMenu && Engine.currentMenu.fullHide)){
             this.fullhide();
         }else {
-            this.hide();
+            this.setExpanded(false, false);
         }
     }else{
-        this.display();
+        this.setExpanded(true, false);
     }
 };
 
 menuIcon.prototype.display = function(){
-    this.bg.setVisible(true);
-    this.icon.setVisible(true);
-    UI.scene.tweens.add(
-        {
-            targets: [this.bg,this.icon],
-            x: this.fromx,
-            y: this.fromy,
-            duration: 200
-        }
-    );
-    this.displayed = true;
+    this.setExpanded(true, false);
 };
 
 menuIcon.prototype.hide = function(){
-    this.displayed = false;
-    UI.scene.tweens.add(
-        {
-            targets: [this.bg,this.icon],
-            x: this.tox,
-            y: this.toy,
-            duration: 300
-        }
-    );
+    this.setExpanded(false, false);
 };
 
 menuIcon.prototype.fullhide = function(){
     this.bg.setVisible(false);
     this.icon.setVisible(false);
     this.displayed = false;
+};
+
+menuIcon.prototype.setExpanded = function(expanded, instant){
+    this.bg.setVisible(true);
+    this.icon.setVisible(true);
+    this.displayed = !!expanded;
+    var tx = expanded ? this.fromx : this.tox;
+    var ty = expanded ? this.fromy : this.toy;
+    if(instant){
+        this.bg.setPosition(tx,ty);
+        this.icon.setPosition(tx,ty);
+        return;
+    }
+    UI.scene.tweens.add({
+        targets: [this.bg,this.icon],
+        x: tx,
+        y: ty,
+        duration: expanded ? 200 : 300
+    });
 };
 
 export default menuIcon;

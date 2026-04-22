@@ -17,8 +17,10 @@ NamePanel.prototype.addInterface = function(){
     this.input = this.addInput(220,40,50);
     this.input.background = 'transparent';
     this.input.id = 'name';
+    this.input.maxLength = 20;
     this.warntext = this.addText(this.width/2, 85,'Invalid character name',Utils.colors.lightred,12);
     this.warntext.setOrigin(0.5);
+    this.bigButtons = [];
 };
 
 NamePanel.prototype.displayError = function(){
@@ -42,7 +44,7 @@ NamePanel.prototype.display = function(){
     Panel.prototype.display.call(this);
     this.input.style.display = "inline";
     this.input.focus();
-    this.button.display();
+    this.bigButtons.forEach(btn => btn.display());
     this.displayTexts();
     this.warntext.setVisible(false);
 };
@@ -51,13 +53,17 @@ NamePanel.prototype.hide = function(){
     Panel.prototype.hide.call(this);
     this.input.style.display = "none";
     this.input.value = "";
-    this.button.hide();
+    this.bigButtons.forEach(btn => btn.hide());
     this.hideTexts();
 };
 
-NamePanel.prototype.addBigButton = function(text,cb){
+NamePanel.prototype.addBigButton = function(text, cb, xOffset, yOffset){
+    var x = this.x + (this.width / 2) + (xOffset || 0);
+    var y = this.y + this.height - 25 + (yOffset || 0);
     var callback = cb || this.hide.bind(this);
-    this.button = new BigButton(this.x+(this.width/2),this.y+this.height-20,text,callback);
+    var btn = new BigButton(x, y, text, callback);
+    this.bigButtons.push(btn);
+    return btn;
 };
 
 export default NamePanel

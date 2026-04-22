@@ -22,7 +22,7 @@ CitizenPanel.prototype.addInterface = function(){
     //this.addText(x,y,'Citizen of '+Engine.settlementsData[Engine.player.settlement].name,null,null,Utils.fonts.fancy);
     y += 20;
 
-    var txts = this.addPolyText(x,y,["Level ","1"," citizen   -   ","10/100"," Civic XP"],[null,Utils.colors.gold,null,Utils.colors.gold,null]);
+    var txts = this.addPolyText(x,y,["Level ","1"," citizen   -   ","10/100"," Civic 平时成绩"],[null,Utils.colors.gold,null,Utils.colors.gold,null]);
     this.civicLvltxt = txts[1];
     this.civicXPtxt = txts[3];
     y += 30;

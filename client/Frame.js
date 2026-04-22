@@ -181,6 +181,12 @@ Frame.prototype.moveUp = function(nb){
             btn.moveUp(nb);
         })
     }
+    // Backward compatibility: some panels use camelCase bigButtons
+    if(this.bigButtons){
+        this.bigButtons.forEach(function(btn){
+            btn.moveUp(nb);
+        })
+    }
     this.depth = nb;
 };
 

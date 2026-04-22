@@ -1,70 +1,70 @@
 {
     "0": {
         "class": 0,
-        "name": "Healthy",
-        "desc": "Increase maximum vitality by 100",
+        "name": "强健体魄",
+        "desc": "最大生命值提高100。",
         "effect": "hpmax:100",
         "cost": 5,
         "frame": "big_heart"
     },
     "1": {
         "class": 0,
-        "name": "Grit 1",
-        "desc": "Respawn with 90 more health",
+        "name": "坚韧 I",
+        "desc": "复活时额外恢复90点生命值。",
         "effect": "respawnhp:90",
         "cost": 3,
         "frame": "aura"
     },
     "2": {
         "class": 3,
-        "name": "Traveller",
-        "desc": "You lose less vigor from walking.",
+        "name": "旅者",
+        "desc": "行走时消耗的体力更少。",
         "effect": "walkfatigue:50",
         "cost": 2,
         "frame": "shoes"
     },
     "3": {
         "class": 3,
-        "name": "Forager",
-        "desc": "Increase your chance of acquiring more ingredients when foraging plants.",
+        "name": "采集者",
+        "desc": "采集植物时更容易获得额外材料。",
         "effect": "forageluck:30",
         "cost": 3,
         "frame": "bunch"
     },
     "4": {
         "class": 1,
-        "name": "Hustler",
-        "desc": "You lose less vigor from performing commercial activities.",
+        "name": "生意人",
+        "desc": "进行商业活动时体力消耗更少。",
         "effect": "shopfatigue:50",
         "cost": 2,
         "frame": "gold-pile"
     },
     "5": {
         "class": 1,
-        "name": "Haggler",
-        "desc": "Increase your chance of having a discount when buying or selling items.",
+        "name": "议价高手",
+        "desc": "买卖物品时更容易触发折扣。",
         "effect": "shopluck:30",
         "cost": 3,
         "frame": "gold-pile"
     },
     "6": {
         "class": 2,
-        "name": "Leatherwork",
-        "desc": "Allow you to craft basic leather-based items.",
+        "name": "制革工艺",
+        "desc": "允许制作基础皮革类物品。",
         "cost": 4,
         "frame": "hide"
     },
     "7": {
         "class": 2,
-        "name": "Apothecary",
-        "desc": "Allow you to craft basic medicines.",
+        "name": "药剂学",
+        "desc": "允许制作基础药品。",
         "cost": 4,
         "frame": "flask"
     },
     "8": {
         "class": 3,
-        "name": "Scavenger",
-        "desc": "Increase your chance of acquiring more ingredients when scavenging from dead animals.",
+        "name": "拾荒者",
+        "desc": "从动物尸体搜刮时更容易获得额外材料。",
         "effect": "scavengeluck:30",
         "cost": 4,
         "frame": "horn"

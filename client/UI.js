@@ -8,6 +8,7 @@ import ClassPanel from './ClassPanel'
 import Client from './Client'
 import Engine from './Engine'
 import InfoPanel from './InfoPanel'
+import LoginPanel from './LoginPanel'
 import Menu from './Menu'
 import NamePanel from './NamePanel'
 import {Stats} from '../shared/Stats'
@@ -40,13 +41,14 @@ var UI = {
 
         this.load.atlas('cursors', 'assets/sprites/cursors.png', 'assets/sprites/cursors.json');
 
+        this.load.image('bigbg', 'assets/sprites/bigbg.png');
+        this.load.image('bigbg_mask', 'assets/sprites/bigbg_mask.png');
+        this.load.image('worldmap', 'maps/worldmap.png');
+        this.load.image('setldiamond', 'assets/sprites/setl_diamond.png');
+        this.load.image('wood', 'assets/sprites/wood.jpg');
+
         if (Client.isNewPlayer()) {
-            this.load.image('bigbg', 'assets/sprites/bigbg.png');
-            this.load.image('bigbg_mask', 'assets/sprites/bigbg_mask.png');
-            this.load.image('worldmap', 'maps/worldmap.png');
             // this.load.image('campdiamond', 'assets/sprites/camp_diamond.png');
-            this.load.image('setldiamond', 'assets/sprites/setl_diamond.png');
-            this.load.image('wood', 'assets/sprites/wood.jpg');
         }
 
         this.regionSelected = false;
@@ -85,7 +87,7 @@ var UI = {
         this.scene.get('boot').updateReadyTick();
 
         //Auto start game for dev reasons
-        if (Client.gameConfig.boot.autoBoot) UI.launchGameMode();
+        if (Client.gameConfig && Client.gameConfig.boot && Client.gameConfig.boot.autoBoot) UI.launchGameMode();
 
 
     },
@@ -353,14 +355,32 @@ UI.makeClassPanel = function (menu, classID, x, y, classw, classh) {
     panel.setClass(classID);
 };
 
+UI.displayLoginBox = function() {
+    if (UI.loginPanel) return UI.loginPanel.display();
+    UI.scene.currentView = 'login';
+    var panel = new LoginPanel(362, 200, 300, 160, '登录 UESTCLAND');
+    panel.display();
+    UI.loginPanel = panel;
+};
+
 UI.launchGameMode = function () {
     if (UI.gameLaunched) return;
-    // Engine.scene.input.mouse.requestPointerLock();
+    
+    // 未登录时拦截并显示内置登录框
+    if (!Client.authenticated) {
+        Boot.buttons.forEach(function (b) {
+            b.hide();
+        });
+        UI.displayLoginBox();
+        return;
+    }
 
     UI.gameLaunched = true;
     Boot.buttons.forEach(function (b) {
         b.hide();
     });
+    if (UI.loginPanel) UI.loginPanel.hide();
+    
     UI.scene.tweens.add({
         targets: Boot.titleBg,
         alpha: 0,
@@ -372,9 +392,21 @@ UI.launchGameMode = function () {
         duration: 1000,
         onComplete: function () {
             if (Client.isNewPlayer()) {
-                //UI.displayClassMenu();
-                //UI.displaySettlementSelectionMenu();
-                UI.displayNameBox();
+                var savedNickname = (Client.userData && Client.userData.nickname) ? String(Client.userData.nickname).trim() : '';
+                if(savedNickname){
+                    UI.characterName = savedNickname.substring(0,20);
+                    UI.selectedSettlement = 0;
+                    UI.camera.fadeOut(500);
+                    UI.camera.once('camerafadeoutcomplete', function () {
+                        Client.tutorial = false;
+                        UI.launchGame();
+                        UI.camera.fadeIn(500);
+                    });
+                }else{
+                    //UI.displayClassMenu();
+                    //UI.displaySettlementSelectionMenu();
+                    UI.displayNameBox();
+                }
             } else {
                 UI.camera.fadeOut(500);
                 UI.camera.once('camerafadeoutcomplete', function () {
@@ -428,20 +460,35 @@ UI.selectClass = function (id) {
 
 UI.displayNameBox = function () {
     UI.scene.currentView = 'name';
-    var panel = new NamePanel(362, 150, 300, 140, 'Character name');
-    panel.addText(10, 20, 'Enter the name of your character.');
-    panel.addBigButton('Next', UI.validatePlayerName);
+    var panel = new NamePanel(362, 150, 300, 140, '角色名称');
+    panel.addText(10, 20, '输入你的角色名字 (Teacher开头为老师)：');
+    panel.addBigButton('下一步', UI.validatePlayerName);
     panel.display();
     UI.namePanel = panel;
 };
 
 UI.validatePlayerName = function () {
     var badwords = UI.scene.cache.json.get('badwords');
-    var name = UI.namePanel.getValue().toLowerCase();
+    var rawName = UI.namePanel.getValue();
+    var cleanedName = rawName ? rawName.trim().substring(0,20) : '';
+    var name = cleanedName.toLowerCase();
     if (badwords.includes(name)) {
         UI.namePanel.displayError();
     } else {
-        UI.displayRegionSelectionMenu();
+        UI.scene.currentView = 'region';
+        if (UI.namePanel) {
+            UI.characterName = cleanedName;
+            if (!UI.characterName) return;
+            UI.namePanel.hide();
+        }
+        UI.selectedSettlement = 0; // Default to region 0
+
+        var fadeDuration = 500;
+        UI.camera.fadeOut(fadeDuration);
+        UI.camera.once('camerafadeoutcomplete', function () {
+            UI.launchGame();
+            UI.camera.fadeIn(fadeDuration);
+        });
     }
 };
 
@@ -465,7 +512,11 @@ UI.displayRegionSelectionMenu = function () {
     if (Boot.WEBGL) {
         var mask = UI.scene.add.sprite(scroll.x, scroll.y, 'bigbg_mask');
         mask.setVisible(false);
-        map.setMask(new Phaser.Display.Masks.BitmapMask(UI.scene, mask));
+        var shape = UI.scene.make.graphics();
+        shape.fillStyle(0xffffff, 1);
+        shape.fillRect(scroll.x - mask.frame.width/2, scroll.y - mask.frame.height/2, mask.frame.width, mask.frame.height);
+        var geometryMask = shape.createGeometryMask();
+        map.setMask(geometryMask);
     } else {
         scroll.setScale(1.4);
     }

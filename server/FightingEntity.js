@@ -29,6 +29,8 @@ FightingEntity.prototype.checkForAggro = function(){
         if(!this.aggroAgainst(entity)) continue;
         if(!entity.isAvailableForFight()) continue;
         if(entity.instance != this.instance) continue;
+        if((this.isCiv || this.isAnimal) && GameServer.isInProtectedPublicZone(entity.x,entity.y)) continue;
+        if(entity.isPlayer && GameServer.isInVisibilityGrace(entity)) continue;
         if(entity.isInFight() && this.isMovingEntity){
             this.goToDestination(entity);
         }else {

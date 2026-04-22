@@ -4,13 +4,17 @@ Main config file of the game, see https://github.com/Jerenaux/westward/wiki/Conf
 {
    battle: { // Parameters related to battles
         enabled: true, // Enable or disable battles altogether
-        aggroRange: 12, // Range, in tiles, within which an NPC can detect and attack a player
+        aggroRange: 5, // Range, in tiles, within which an NPC can detect and attack a player
+        visibilityGraceMs: 3000, // AOI transition grace so players can see enemies before aggro starts
+        maxRangedDistance: 8, // Hard cap for ranged attack distance in battle cells
+        maxFighters: 4, // Hard cap of participants in one battle to avoid large-scale stalls
         battleRange: 3, // Distance that can be travelled in one turn in battle; TODO: make variable
         freezeNPC: false, // Freeze NPC in battle so that they don't take actions (for testing and debugging only)
         maxDamage: 10000, // Max amount of damage that can be inflicted by one action
         minDamage: 1, // Min amount of damage that can be inflicted by one action
         rangePenalty: 0.1, // Accuracy penalty per tile when using ranged weapons
-        turnDuration: 5, // Duration of a turn, in seconds
+        turnDuration: 4, // Duration of a turn, in seconds
+        maxDurationMs: 45000, // Hard timeout to avoid deadlocked battles
         tickRate: 100, // Granularity of battle updates, in milliseconds,
         throwableSpeed: 15, // Travelling speed (in tiles/sec) of throwable projectiles
         arrowSpeed: 30, // Travelling speed (in tiles/sec) of arrows
@@ -51,7 +55,7 @@ Main config file of the game, see https://github.com/Jerenaux/westward/wiki/Conf
    economyCycles: { // Parameters relative to events happening at regular intervals
         turnDuration: 1, // Duration in seconds of a `turn`, which is the unit of time for all cycles
         turns: { // number of turns between each occurence of specific events
-            camps: 1800, // respawn of civs in camps
+            camps: 15, // respawn/update of civ camps; lower for timely hostile reactions
             foodConsumptionRate: 600, // rate at which food levels of players are decreased ; amount in character.foodConsumption
             itemsRespawn: 86400, // respawn of plants and ground items (86400 turns of 1sec = 24h)
             restRate: 1, // recovery of vigor by players when sheltered ; amount in buildings.json
@@ -60,26 +64,30 @@ Main config file of the game, see https://github.com/Jerenaux/westward/wiki/Conf
     },
     misc: { // miscellaneous parameters
         performInit: true, // perform debug and test actions defined in `GameServer.onInitialized()` or not
-        debugQT: false // send debug info about location and size of game entities or not to client
+        debugQT: false, // send debug info about location and size of game entities or not to client
+        aoiPrefetchRadius: 2 // preload AOIs around player (1=legacy, 2=less pop-in)
     },
     pathfinding: { // parameters relevant for the pathfinding
         walkingSpeed: 5, // tiles/sec
-        maxPathLength: 36, // stop computing paths exceeding that length; NB: only used server-side for now, client-side limit is hard-coded
+        maxPathLength: 36, // source default behavior
         battleRange: 3 //
     },
     updateRates: { // Interval in ms between specific update events
-            client: 125, // client update
+            client: 60, // client update (lower latency for AOI/entity appearance)
             walk: 50, // update of walking entities positions
             wander: 200, // wandering behavior of animals
-            aggro: 1500 // check for aggo
+            aggro: 1000 // check for aggro
     },
     civs: { // parameters relevant for the Civs
-        aggro: false, // attack players or not
+        aggro: true, // attack players or not
         wander: true, // wander around when idle or not
-        raidMinimum: 3 // minimum amount of Civs needed before raiding players
+        raidMinimum: 2, // minimum amount of Civs needed before raiding players
+        maxChaseDistance: 45, // max chase leash distance from camp center
+        publicSafeRadius: 9, // hostile NPC should avoid public building defense zones
+        centralHallKillRadius: 12 // hostiles entering central hall defense zone are culled
     },
     wildlife: { // parameters relevant for the Civs
-        aggro: false, // attack players or not
+        aggro: true, // attack players or not
         nolife: false, // disable all wildlife, used for testing and debugging
         wander: true, // wander around when idle or not
         wanderRange: 5,
@@ -100,7 +108,7 @@ Main config file of the game, see https://github.com/Jerenaux/westward/wiki/Conf
             fogOfWar: true, // show fog of war on world map
             notificationTimeout: 3000, //display duration (in ms) of notifications ; TODO: adapt based on text length?
             hearingDistance: 30, // distance in tiles beyond which sound effects are muted
-            defaultBuildRecipes: [3,4,6,11,2] // workshop, shop, lumbercamp, shack
+            defaultBuildRecipes: [3,4,6,11,2,999] // workshop, shop, lumbercamp, shack, teacher's desk
         }
     }
 }

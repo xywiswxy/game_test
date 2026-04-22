@@ -14,6 +14,8 @@ import TutorialManager from './TutorialManager'
 
 import buildingsData from '../assets/data/buildings.json'
 
+var homeworkBuildingTypes = new Set([10, 11, 999]);
+
 var Building = new Phaser.Class({
 
     Extends: CustomSprite,
@@ -49,7 +51,10 @@ var Building = new Phaser.Class({
         this.buildingType = data.type;
         this.owner = data.owner;
         this.ownerName = data.ownerName;
-        this.civBuilding = !!data.civ; // converts undefined to false
+        this.initialBuilding = !!data.initialBuilding;
+        this.initialRole = data.initialRole || '';
+        // If it's explicitly an initial building, it's a public/friendly building, not an enemy civ.
+        this.civBuilding = !!data.civ && !this.initialBuilding && !homeworkBuildingTypes.has(parseInt(this.buildingType));
         this.inventory = new Inventory(100);
         this.stats = new StatsContainer();
         this.countdowns = data.prodCountdowns;
@@ -57,7 +62,8 @@ var Building = new Phaser.Class({
         this.prices = {};
         this.gold = 0;
         this.built = false;
-        this.locked = buildingData.locked;
+        // Public/initial buildings must always be accessible.
+        this.locked = this.initialBuilding ? false : !!buildingData.locked;
 
         this.depthOffset = buildingData.depthOffset;
         this.setBuilt(data.built);
@@ -67,6 +73,19 @@ var Building = new Phaser.Class({
 
         var production = buildingData.production;
         this.produced = [];
+        
+        // 常驻名称标签
+        if (this.nameLabel) this.nameLabel.destroy();
+        if (Engine.scene && Engine.scene.add) {
+            this.nameLabel = Engine.scene.add.text(this.x + (this.width / 2), this.y - this.height - 10, this.name, {
+                font: 'bold 16px Arial',
+                fill: '#ffff00',
+                stroke: '#000000',
+                strokeThickness: 4
+            });
+            this.nameLabel.setOrigin(0.5, 1);
+            this.nameLabel.setDepth(this.depth + 1);
+        }
         if(production){
             production.forEach(function(prod){
                 this.produced.push(parseInt(prod[0]));
@@ -151,7 +170,13 @@ var Building = new Phaser.Class({
                 console.warn('No handler for field ',field,' for buildings');
                 continue;
             }
-            if(field in data) callbacks[field].call(this,data[field]);
+            if(field in data) {
+                if (callbacks[field]) {
+                    callbacks[field].call(this,data[field]);
+                } else {
+                    console.warn('Callback undefined for field:', field, 'in Building');
+                }
+            }
         }
 
         this.updateEvents.forEach(function (e) {
@@ -162,6 +187,10 @@ var Building = new Phaser.Class({
     remove: function(){
         // TODO: remove collisions
         if(this.accessory) this.accessory.destroy();
+        if (this.nameLabel) {
+            this.nameLabel.destroy();
+            this.nameLabel = null;
+        }
         this.removeInteractive();
         CustomSprite.prototype.remove.call(this);
         delete Engine.buildings[this.id];
@@ -373,7 +402,7 @@ var Building = new Phaser.Class({
             if(this.civBuilding){
                 Client.buildingClick(this.id);
             }else {
-                if(this.locked && !this.isOwned() && this.isBuilt()){
+                if(this.locked && !this.initialBuilding && !this.isOwned() && this.isBuilt()){
                     Engine.player.talk('That building is locked');
                     return;
                 }
@@ -390,8 +419,8 @@ var Building = new Phaser.Class({
         if(BattleManager.inBattle) {
             if (this.civBuilding && this.built) cursor = (Utils.nextTo(Engine.player, this) ? 'melee' : Engine.player.getRangedCursor());
         }else{
-            if(this.civBuilding){
-                if(this.built) cursor = 'combat';
+            if(this.civBuilding && this.built){
+                cursor = 'combat';
             }else{
                 cursor = 'building';
             }
